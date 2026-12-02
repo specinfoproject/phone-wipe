@@ -21,6 +21,7 @@ DEFAULT_SETTINGS: Dict[str, str] = {
     "dpi": "203",
     "auto_print_on_wipe": "true",
     "operator_tag": "SPECINFO",
+    "active_batch_id": "BATCH-01",
     "demo_mode": "true",
     "check_updates_on_startup": "false",
 }
@@ -89,7 +90,9 @@ class Database:
                     wipe_method TEXT NOT NULL,
                     wipe_status TEXT NOT NULL,
                     sha256_hash TEXT NOT NULL,
-                    zpl_printed INTEGER NOT NULL DEFAULT 0
+                    zpl_printed INTEGER NOT NULL DEFAULT 0,
+                    batch_id TEXT NOT NULL DEFAULT 'BATCH-01',
+                    is_demo INTEGER NOT NULL DEFAULT 0
                 );
 
                 CREATE TABLE IF NOT EXISTS settings (
@@ -98,6 +101,17 @@ class Database:
                 );
                 """
             )
+            existing_cols = {
+                r["name"] for r in conn.execute("PRAGMA table_info(audit_logs)").fetchall()
+            }
+            if "batch_id" not in existing_cols:
+                conn.execute(
+                    "ALTER TABLE audit_logs ADD COLUMN batch_id TEXT NOT NULL DEFAULT 'BATCH-01'"
+                )
+            if "is_demo" not in existing_cols:
+                conn.execute(
+                    "ALTER TABLE audit_logs ADD COLUMN is_demo INTEGER NOT NULL DEFAULT 0"
+                )
             for key, val in DEFAULT_SETTINGS.items():
                 conn.execute(
                     "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
@@ -120,6 +134,7 @@ class Database:
             "dpi": int(merged["dpi"] or 203),
             "auto_print_on_wipe": merged["auto_print_on_wipe"].lower() == "true",
             "operator_tag": merged["operator_tag"],
+            "active_batch_id": merged["active_batch_id"] or "BATCH-01",
             "demo_mode": merged["demo_mode"].lower() == "true",
             "check_updates_on_startup": merged["check_updates_on_startup"].lower() == "true",
         }
@@ -165,16 +180,25 @@ class Database:
         }
         digest = canonical_record_hash(payload)
         zpl_printed = 1 if record.get("zpl_printed") else 0
+        is_demo = 1 if record.get("is_demo") else 0
 
         with self._lock, self._connect() as conn:
+            raw_batch = str(record.get("batch_id") or "").strip()
+            if not raw_batch:
+                b_row = conn.execute(
+                    "SELECT value FROM settings WHERE key = 'active_batch_id'"
+                ).fetchone()
+                raw_batch = (b_row["value"].strip() if b_row and b_row["value"] else "") or "BATCH-01"
+            batch_id = raw_batch[:32]
+
             cur = conn.execute(
                 """
                 INSERT INTO audit_logs (
                     timestamp_utc, port_label, platform, make_model, storage_gb,
                     os_version, serial_number, imei, battery_health_pct, battery_cycles,
                     encryption_state, lock_status, grade, wipe_method, wipe_status,
-                    sha256_hash, zpl_printed
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    sha256_hash, zpl_printed, batch_id, is_demo
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     payload["timestamp_utc"],
@@ -194,6 +218,8 @@ class Database:
                     payload["wipe_status"],
                     digest,
                     zpl_printed,
+                    batch_id,
+                    is_demo,
                 ),
             )
             audit_id = cur.lastrowid
@@ -201,7 +227,89 @@ class Database:
         payload["id"] = audit_id
         payload["sha256_hash"] = digest
         payload["zpl_printed"] = zpl_printed
+        payload["batch_id"] = batch_id
+        payload["is_demo"] = is_demo
         return payload
+
+    def ensure_demo_seed(self, record: Dict[str, Any]) -> Dict[str, Any]:
+        """Return existing initial demo audit record if present, otherwise insert once."""
+        serial = str(record.get("serial_number") or "")
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM audit_logs WHERE is_demo = 1 AND serial_number = ? ORDER BY id DESC LIMIT 1",
+                (serial,),
+            ).fetchone()
+            if row:
+                return dict(row)
+        return self.insert_audit_log({**record, "is_demo": True})
+
+    def get_max_audit_id(self) -> int:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT COALESCE(MAX(id), 0) AS max_id FROM audit_logs").fetchone()
+            return int(row["max_id"]) if row else 0
+
+    def list_batches(self) -> List[Dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT
+                    batch_id,
+                    COUNT(*) AS total_count,
+                    SUM(CASE WHEN wipe_status = 'WIPED & VERIFIED' THEN 1 ELSE 0 END) AS wiped_count,
+                    SUM(CASE WHEN is_demo = 0 THEN 1 ELSE 0 END) AS physical_count,
+                    MAX(timestamp_utc) AS last_timestamp
+                FROM audit_logs
+                GROUP BY batch_id
+                ORDER BY MAX(id) DESC
+                """
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def query_audit_logs(
+        self,
+        scope: str = "all",
+        batch_id: str = "",
+        date_from: str = "",
+        date_to: str = "",
+        min_id: int = 0,
+        exclude_demo: bool = False,
+        only_wiped: bool = False,
+        limit: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
+        clauses: List[str] = []
+        params: List[Any] = []
+
+        norm_scope = (scope or "all").strip().lower()
+        if norm_scope == "today":
+            today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            clauses.append("substr(timestamp_utc, 1, 10) = ?")
+            params.append(today_str)
+        elif norm_scope == "session":
+            clauses.append("id > ?")
+            params.append(int(min_id))
+        elif norm_scope == "batch" and batch_id.strip():
+            clauses.append("UPPER(batch_id) = UPPER(?)")
+            params.append(batch_id.strip())
+        elif norm_scope == "date_range":
+            if date_from.strip():
+                clauses.append("substr(timestamp_utc, 1, 10) >= ?")
+                params.append(date_from.strip()[:10])
+            if date_to.strip():
+                clauses.append("substr(timestamp_utc, 1, 10) <= ?")
+                params.append(date_to.strip()[:10])
+
+        if exclude_demo:
+            clauses.append("is_demo = 0")
+        if only_wiped:
+            clauses.append("wipe_status = 'WIPED & VERIFIED'")
+
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        limit_sql = f"LIMIT {int(limit)}" if limit is not None else ""
+
+        sql = f"SELECT * FROM audit_logs {where_sql} ORDER BY id DESC {limit_sql}"
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+            return [dict(r) for r in rows]
 
     def mark_zpl_printed(self, audit_id: int) -> None:
         with self._lock, self._connect() as conn:

@@ -15,6 +15,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Sem
 
 ## [1.1.0] — 2026-12-02
 ### Added
+- **Batch / Lot Tagging & Filtered CSV Exporter:** Added inline **`📦 Batch`** tagger (`active_batch_id`, e.g., `PALETA-04`) and an interactive **Export Audit Batch CSV** modal supporting **Today Only**, **Selected Batch / Lot ID**, **Current Session**, **Custom Date Range**, and **Unlimited History** (no 200-row cap), plus one-click filters to exclude `Demo Lab` test records or `BLOCKED_LOCKED` refusals.
+- **ISO/IEC 18004 Scannable QR Code SVG Engine (`core/qr_svg.py`):** Pure-Python Reed-Solomon GF(256) QR encoder (zero `pip` dependencies) with automatic 8-mask penalty selection, 4-module white quiet zone, and 1:1 proportional `400 × 200` vector `<svg>` sticker layout for instant smartphone camera scanning on screen, browser `50 × 25 mm` printouts, A4 audit certificates, and raw Zebra ZPL (`^BQN,2,3^FDMA`).
 - **Built-in Update Checker (`core/updater.py`):** Top-bar **`v1.1.0 • Check Updates`** button querying GitHub Releases (`specinfoproject/phone-wipe`) on demand, optional startup check opt-in, release notes viewer, and built-in `CHANGELOG.md` viewer.
 - **1-Click Official Google ADB & Fastboot Updater:** Downloads fresh `platform-tools` directly from `dl.google.com` inside the Updates modal (automatically runs `adb kill-server` first on Windows to unlock `adb.exe`).
 - **Windows 10/11 Zero-Install Portable Package (`SpecInfo-PhoneWipe-Windows-Portable-v1.1.zip`):** Native windowless Go GUI launcher (`SpecInfo-PhoneWipe.exe`), bundled official Python 3.12.8 Embeddable (`runtime/`), bundled `adb.exe` & `fastboot.exe`, frameless `--app` window mode, single-instance guard, and **`⏻ Quit`** button (`POST /api/shutdown`).

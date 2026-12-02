@@ -10,6 +10,7 @@ import argparse
 import json
 import mimetypes
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -22,7 +23,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
@@ -96,13 +97,14 @@ class AppContext:
     def __init__(self, base_dir: Path, db_path: Path | None = None) -> None:
         self.base_dir = base_dir
         self.db = Database(db_path or (base_dir / "data" / "audit.db"))
+        self.session_min_id = self.db.get_max_audit_id()
         self.demo = DemoLabState()
-        self.demo.seed_initial_audit(self.db.insert_audit_log)
+        self.demo.seed_initial_audit(self.db.ensure_demo_seed)
         self._log_lock = threading.Lock()
         self.logs: List[str] = []
         self.grades: Dict[str, str] = {}
         self.last_auto_sticker: Dict[str, Any] | None = None
-        self.add_log("SpecInfo PhoneWipe v1.0 initialised (Offline Zero-Cloud Mode).")
+        self.add_log(f"SpecInfo PhoneWipe v{__version__} initialised (Offline Zero-Cloud Mode).")
 
     def add_log(self, msg: str) -> None:
         ts = datetime.now().strftime("%H:%M:%S")
@@ -221,8 +223,33 @@ def make_handler(ctx: AppContext):
                 self._send_json(HTTPStatus.OK, res)
                 return
 
+            if path == "/api/batches":
+                settings = ctx.db.get_settings()
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "ok": True,
+                        "active_batch_id": settings["active_batch_id"],
+                        "batches": ctx.db.list_batches(),
+                    },
+                )
+                return
+
             if path == "/api/audit":
-                self._send_json(HTTPStatus.OK, {"records": ctx.db.list_audit_logs()})
+                qs = parse_qs(parsed.query)
+                rows = ctx.db.query_audit_logs(
+                    scope=qs.get("scope", ["all"])[0],
+                    batch_id=qs.get("batch_id", [""])[0],
+                    date_from=qs.get("date_from", [""])[0],
+                    date_to=qs.get("date_to", [""])[0],
+                    min_id=ctx.session_min_id,
+                    exclude_demo=qs.get("exclude_demo", ["0"])[0].lower() in ("1", "true", "yes"),
+                    only_wiped=qs.get("only_wiped", ["0"])[0].lower() in ("1", "true", "yes"),
+                )
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"ok": True, "count": len(rows), "records": rows[:50]},
+                )
                 return
 
             if path == "/api/changelog":
@@ -236,14 +263,42 @@ def make_handler(ctx: AppContext):
                 return
 
             if path == "/api/export/csv":
-                csv_data = render_batch_csv(ctx.db.list_audit_logs())
+                qs = parse_qs(parsed.query)
+                scope = qs.get("scope", ["all"])[0].strip().lower()
+                batch_id = qs.get("batch_id", [""])[0].strip()
+                date_from = qs.get("date_from", [""])[0].strip()
+                date_to = qs.get("date_to", [""])[0].strip()
+                exclude_demo = qs.get("exclude_demo", ["0"])[0].lower() in ("1", "true", "yes")
+                only_wiped = qs.get("only_wiped", ["0"])[0].lower() in ("1", "true", "yes")
+
+                rows = ctx.db.query_audit_logs(
+                    scope=scope,
+                    batch_id=batch_id,
+                    date_from=date_from,
+                    date_to=date_to,
+                    min_id=ctx.session_min_id,
+                    exclude_demo=exclude_demo,
+                    only_wiped=only_wiped,
+                )
+                csv_data = render_batch_csv(rows)
+
+                safe_slug = lambda s: re.sub(r"[^A-Za-z0-9._-]+", "-", s).strip("-") or "batch"
+                if scope == "today":
+                    fname = f"specinfo-phonewipe-today-{datetime.now(timezone.utc).strftime('%Y-%m-%d')}.csv"
+                elif scope == "batch" and batch_id:
+                    fname = f"specinfo-phonewipe-batch-{safe_slug(batch_id)}.csv"
+                elif scope == "session":
+                    fname = "specinfo-phonewipe-session.csv"
+                elif scope == "date_range" and (date_from or date_to):
+                    fname = f"specinfo-phonewipe-{safe_slug(date_from or 'start')}_to_{safe_slug(date_to or 'now')}.csv"
+                else:
+                    fname = "specinfo-phonewipe-audit-batch.csv"
+
                 self._send_bytes(
                     HTTPStatus.OK,
                     "text/csv; charset=utf-8",
                     csv_data.encode("utf-8"),
-                    {
-                        "Content-Disposition": 'attachment; filename="specinfo-phonewipe-audit-batch.csv"'
-                    },
+                    {"Content-Disposition": f'attachment; filename="{fname}"'},
                 )
                 return
 
@@ -304,7 +359,7 @@ def make_handler(ctx: AppContext):
 
             if path == "/api/demo/reset":
                 ctx.demo.reset()
-                ctx.demo.seed_initial_audit(ctx.db.insert_audit_log)
+                ctx.demo.seed_initial_audit(ctx.db.ensure_demo_seed)
                 ctx.last_auto_sticker = None
                 ctx.add_log("Demo Lab USB-C hub slots reset to initial state.")
                 self._send_json(HTTPStatus.OK, {"ok": True})

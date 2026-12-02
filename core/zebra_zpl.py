@@ -11,6 +11,8 @@ import subprocess
 from datetime import datetime, timezone
 from typing import Any, Dict, List
 
+from core.qr_svg import generate_qr_rows, render_qr_svg
+
 
 def _sanitize_zpl_text(value: Any, max_len: int = 40) -> str:
     """Strip ZPL control chars (^, ~) and non-printable bytes."""
@@ -26,7 +28,7 @@ def _scale(val: int, dpi: int) -> int:
     return int(val)
 
 
-def build_label_data(device: Dict[str, Any], operator_tag: str = "SPECINFO") -> Dict[str, str]:
+def build_label_data(device: Dict[str, Any], operator_tag: str = "SPECINFO") -> Dict[str, Any]:
     """Normalize device fields for both ZPL generation and 1:1 browser preview."""
     model = _sanitize_zpl_text(device.get("make_model") or "Mobile Device", 24)
     storage = _sanitize_zpl_text(device.get("storage_gb") or "", 8)
@@ -44,8 +46,14 @@ def build_label_data(device: Dict[str, Any], operator_tag: str = "SPECINFO") -> 
     bat_line = f"BAT: {bat_pct} ({cycles}c)" if cycles and cycles != "N/A" else f"BAT: {bat_pct}"
 
     lock_status = _sanitize_zpl_text(device.get("lock_status") or "CLEAR", 12).upper()
-    wipe_status = _sanitize_zpl_text(device.get("wipe_status") or "AUDITED", 20).upper()
-    badge = "WIPED OK" if "WIPED" in wipe_status else ("LOCKED" if "LOCK" in lock_status else "AUDIT OK")
+    raw_status = _sanitize_zpl_text(
+        device.get("wipe_status") or device.get("status") or "AUDITED", 24
+    ).upper()
+    badge = (
+        "WIPED OK"
+        if "WIPED" in raw_status
+        else ("LOCKED" if ("LOCK" in lock_status or "LOCK" in raw_status) else "AUDIT OK")
+    )
 
     grade = _sanitize_zpl_text(device.get("grade") or "A", 4).upper()
     ts = _sanitize_zpl_text(
@@ -53,9 +61,12 @@ def build_label_data(device: Dict[str, Any], operator_tag: str = "SPECINFO") -> 
         or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"),
         16,
     )
-    sha = _sanitize_zpl_text(device.get("sha256_hash") or "PREVIEW000", 12)
+    sha = _sanitize_zpl_text(device.get("sha256_hash") or "SHA-OK", 12)
     op = _sanitize_zpl_text(operator_tag or "SPECINFO", 10)
-    qr_payload = f"SPECINFO|{primary_id}|{badge}|G:{grade}|{ts}|{sha[:10]}"
+    # Compact uppercase QR payload (<= 52 chars -> crisp 29x29 QR matrix for instant phone scan)
+    qr_payload = (
+        f"{op.upper()}/{primary_id.upper()}/{badge}/B:{bat_pct.upper()}/G:{grade}/{sha[:6].upper()}"
+    )
 
     return {
         "title": title,
@@ -71,6 +82,8 @@ def build_label_data(device: Dict[str, Any], operator_tag: str = "SPECINFO") -> 
         "sha_short": sha[:10],
         "operator": op,
         "qr_payload": qr_payload,
+        "qr_svg": render_qr_svg(qr_payload, quiet_zone=4),
+        "qr_rows": generate_qr_rows(qr_payload),
     }
 
 
@@ -89,10 +102,12 @@ def generate_50x25_zpl(
     ll = _scale(200, dpi_val)
     s = lambda v: _scale(v, dpi_val)
 
-    # Code 128 module width: 1 dot at 203 DPI fits long 15-digit IMEIs inside 270 dots;
+    # Code 128 module width: 1 dot at 203 DPI fits long 15-digit IMEIs inside 250 dots;
     # 2 dots at 300 DPI keeps crisp barcode scanning.
     by_width = 2 if dpi_val == 300 else 1
-    qr_mag = 3 if dpi_val == 300 else 2
+    # Larger QR module magnification (3 dots @ 203 DPI / 4 dots @ 300 DPI) + Level M
+    # with clean >4-module white quiet zone on all 4 sides for instant phone scanning.
+    qr_mag = 4 if dpi_val == 300 else 3
 
     lines = [
         "^XA",
@@ -108,18 +123,18 @@ def generate_50x25_zpl(
         # Inverted status badge (WIPED OK / AUDIT OK)
         f"^FO{s(292)},{s(8)}^GB{s(98)},{s(26)},{s(26)}^FS",
         f"^FO{s(292)},{s(13)}^FR^A0N,{s(18)},{s(16)}^FB{s(98)},1,0,C^FD{d['badge']}^FS",
-        # Code 128 Barcode (left/middle)
-        f"^FO{s(12)},{s(48)}^BY{by_width},2,{s(50)}^BCN,{s(50)},N,N,N^FD{d['primary_id']}^FS",
+        # Code 128 Barcode (left column)
+        f"^FO{s(12)},{s(48)}^BY{by_width},2,{s(48)}^BCN,{s(48)},N,N,N^FD{d['primary_id']}^FS",
         # Human-readable IMEI/SN below barcode
-        f"^FO{s(12)},{s(104)}^A0N,{s(18)},{s(16)}^FD{d['id_label']}: {d['primary_id']}^FS",
-        # Verification QR Code (right side)
-        f"^FO{s(296)},{s(46)}^BQN,2,{qr_mag}^FDQA,{d['qr_payload']}^FS",
-        # Bottom divider
-        f"^FO{s(10)},{s(128)}^GB{s(276)},{s(1)},{s(1)}^FS",
+        f"^FO{s(12)},{s(102)}^A0N,{s(18)},{s(16)}^FB{s(256)},1,0,L^FD{d['id_label']}: {d['primary_id']}^FS",
+        # Scannable ISO QR Code (right column with wide white quiet zone, zero border)
+        f"^FO{s(290)},{s(50)}^BQN,2,{qr_mag}^FDMA,{d['qr_payload']}^FS",
+        # Bottom divider (strictly inside left column so QR quiet zone stays untouched)
+        f"^FO{s(10)},{s(126)}^GB{s(258)},{s(1)},{s(1)}^FS",
         # Battery & Lock status
-        f"^FO{s(12)},{s(136)}^A0N,{s(18)},{s(16)}^FD{d['bat_line']}  LOCK:{d['lock_status']}^FS",
+        f"^FO{s(12)},{s(135)}^A0N,{s(18)},{s(15)}^FB{s(256)},1,0,L^FD{d['bat_line']}  LOCK:{d['lock_status']}^FS",
         # Timestamp + Grade + Operator
-        f"^FO{s(12)},{s(162)}^A0N,{s(17)},{s(15)}^FD{d['timestamp']}  GRD:{d['grade']}  {d['operator']}^FS",
+        f"^FO{s(12)},{s(162)}^A0N,{s(16)},{s(14)}^FB{s(256)},1,0,L^FD{d['timestamp']}  GRD:{d['grade']}  {d['operator']}^FS",
         "^XZ",
     ]
     return "\n".join(lines) + "\n"

@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT_DIR))
 
 from app import AppContext, make_handler
 from core.ios_engine import APPLE_PRODUCT_MAP
+from core.qr_svg import generate_qr_matrix, render_qr_svg
 from core.updater import check_github_release, is_newer_version, parse_semver
 from core.usb_detector import classify_usb_device, merge_usb_detections, parse_windows_pnp_entries
 from core.zebra_zpl import build_label_data, generate_50x25_zpl
@@ -90,6 +91,29 @@ class SpecInfoPhoneWipeTests(unittest.TestCase):
         self.assertEqual(code, 200)
         prev = json.loads(prev_raw)
         self.assertIn("^PW400", prev["zpl"])
+        self.assertIn("^BQN,2,3^FDMA,", prev["zpl"])
+        self.assertEqual(prev["label"]["badge"], "WIPED OK")
+        self.assertIn("<svg viewBox=", prev["label"]["qr_svg"])
+        self.assertEqual(len(prev["label"]["qr_rows"]), 29)
+
+        # Optical QR decode verification if OpenCV or zbarimg + PIL is installed in test env
+        try:
+            import cv2  # type: ignore
+            import numpy as np  # type: ignore
+
+            mat = generate_qr_matrix(prev["label"]["qr_payload"])
+            qz = 4
+            n = len(mat) + qz * 2
+            img = np.full((n * 8, n * 8), 255, dtype=np.uint8)
+            for r, row in enumerate(mat):
+                for c, v in enumerate(row):
+                    if v:
+                        y0, x0 = (r + qz) * 8, (c + qz) * 8
+                        img[y0 : y0 + 8, x0 : x0 + 8] = 0
+            decoded, _, _ = cv2.QRCodeDetector().detectAndDecode(img)
+            self.assertEqual(decoded, prev["label"]["qr_payload"])
+        except ImportError:
+            pass
 
         # Locked device (PORT 04) MUST be refused with HTTP 403 (No Bypass)
         with self.assertRaises(urllib.error.HTTPError) as err_ctx:
@@ -337,6 +361,71 @@ class SpecInfoPhoneWipeTests(unittest.TestCase):
         self.assertTrue(cl_json["ok"])
         self.assertIn("## [1.1.0]", cl_json["changelog"])
         self.assertIn("## [Unreleased]", cl_json["changelog"])
+
+    def test_batch_csv_filtering_and_db_migration(self) -> None:
+        # 1. Switch active batch to PALETA-04 and wipe demo-port-02 (iPhone 15 Pro)
+        self._req(
+            "/api/settings",
+            method="POST",
+            body={"printer_mode": "browser_50x25", "active_batch_id": "PALETA-04"},
+        )
+        code, _ = self._req(
+            "/api/wipe",
+            method="POST",
+            body={"device_id": "demo-port-02", "step_sleep": 0.04},
+        )
+        self.assertEqual(code, 202)
+        for _ in range(25):
+            time.sleep(0.06)
+            _, st_raw = self._req("/api/state")
+            d2 = next(d for d in json.loads(st_raw)["devices"] if d["id"] == "demo-port-02")
+            if d2["status"] == "WIPED & VERIFIED":
+                break
+
+        # Insert a simulated physical non-demo record + a BLOCKED_LOCKED record
+        self.ctx.db.insert_audit_log(
+            {
+                "make_model": "Google Pixel 9 Pro",
+                "storage_gb": "256GB",
+                "serial_number": "REALUSB999",
+                "imei": "351111222233334",
+                "wipe_status": "WIPED & VERIFIED",
+                "batch_id": "PALETA-04",
+                "is_demo": False,
+            }
+        )
+        self.ctx.db.insert_audit_log(
+            {
+                "make_model": "Locked iPhone 15",
+                "serial_number": "LOCKED999",
+                "wipe_status": "BLOCKED_LOCKED",
+                "batch_id": "PALETA-04",
+                "is_demo": False,
+            }
+        )
+
+        # Verify /api/batches lists both BATCH-01 and PALETA-04
+        code, b_raw = self._req("/api/batches")
+        self.assertEqual(code, 200)
+        b_names = [b["batch_id"] for b in json.loads(b_raw)["batches"]]
+        self.assertIn("BATCH-01", b_names)
+        self.assertIn("PALETA-04", b_names)
+
+        # Export CSV filtered strictly to PALETA-04 + exclude_demo=1 + only_wiped=1
+        code, csv_paleta = self._req(
+            "/api/export/csv?scope=batch&batch_id=PALETA-04&exclude_demo=1&only_wiped=1"
+        )
+        self.assertEqual(code, 200)
+        self.assertIn("Google Pixel 9 Pro", csv_paleta)
+        self.assertNotIn("iPhone 15 Pro", csv_paleta)       # excluded because is_demo=1
+        self.assertNotIn("Locked iPhone 15", csv_paleta)    # excluded because BLOCKED_LOCKED
+        self.assertNotIn("Samsung Galaxy S24", csv_paleta)  # excluded because BATCH-01
+
+        # Today scope returns today's records
+        code, csv_today = self._req("/api/export/csv?scope=today")
+        self.assertEqual(code, 200)
+        self.assertIn("Google Pixel 9 Pro", csv_today)
+        self.assertIn("iPhone 15 Pro", csv_today)
 
 
 if __name__ == "__main__":

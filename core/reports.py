@@ -7,10 +7,13 @@ import html
 import io
 from typing import Any, Dict, List
 
+from core.zebra_zpl import build_label_data
+
 
 def render_audit_report_html(record: Dict[str, Any]) -> str:
     """Render a crisp, printable A4 audit report for a single wiped device."""
     esc = lambda v: html.escape(str(v or "N/A"))
+    lbl = build_label_data(record)
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -78,7 +81,12 @@ def render_audit_report_html(record: Dict[str, Any]) -> str:
       background: #0f172a; color: #fff; border: none; padding: 9px 16px;
       border-radius: 6px; cursor: pointer; font-weight: 600;
     }}
-    @media print {{ .actions {{ display: none; }} body {{ padding: 0; }} }}
+    .hdr-right {{ display: flex; align-items: center; gap: 12px; }}
+    .hdr-qr svg {{ width: 76px; height: 76px; display: block; }}
+    @media print {{
+      .actions {{ display: none; }}
+      body {{ padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
+    }}
   </style>
 </head>
 <body>
@@ -88,11 +96,15 @@ def render_audit_report_html(record: Dict[str, Any]) -> str:
         <div class="brand">SpecInfo PhoneWipe — Device Erasure & Audit Log</div>
         <div class="sub">Open-Source MIT Edition • Local Zero-Cloud Execution • Audit ID #{esc(record.get('id'))}</div>
       </div>
-      <div class="badge">{esc(record.get('wipe_status'))}</div>
+      <div class="hdr-right">
+        <div class="badge">{esc(record.get('wipe_status'))}</div>
+        <div class="hdr-qr">{lbl['qr_svg']}</div>
+      </div>
     </div>
 
     <table>
       <tr><th>Timestamp (UTC)</th><td class="mono">{esc(record.get('timestamp_utc'))}</td></tr>
+      <tr><th>Batch / Lot ID</th><td class="mono"><strong>{esc(record.get('batch_id') or 'BATCH-01')}</strong></td></tr>
       <tr><th>USB Port</th><td class="mono">{esc(record.get('port_label'))}</td></tr>
       <tr><th>Platform / OS</th><td>{esc(record.get('platform')).upper()} — {esc(record.get('os_version'))}</td></tr>
       <tr><th>Make &amp; Model</th><td><strong>{esc(record.get('make_model'))}</strong> ({esc(record.get('storage_gb'))})</td></tr>
@@ -129,6 +141,7 @@ def render_batch_csv(records: List[Dict[str, Any]]) -> str:
     output = io.StringIO()
     fields = [
         "id",
+        "batch_id",
         "timestamp_utc",
         "port_label",
         "platform",
@@ -146,6 +159,7 @@ def render_batch_csv(records: List[Dict[str, Any]]) -> str:
         "wipe_status",
         "sha256_hash",
         "zpl_printed",
+        "is_demo",
     ]
     writer = csv.DictWriter(output, fieldnames=fields, extrasaction="ignore")
     writer.writeheader()

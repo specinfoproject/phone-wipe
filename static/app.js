@@ -14,7 +14,7 @@ const CODE128_PATTERNS = [
   "114131","311141","411131","211412","211214","211232","2331112"
 ];
 
-function renderCode128Svg(text) {
+function buildCode128Rects(text, x0, y0, maxWidth, height) {
   const clean = String(text || "SPECINFO").replace(/[^\x20-\x7E]/g, "");
   const codes = [104]; // Start Code B
   let checksum = 104;
@@ -26,56 +26,82 @@ function renderCode128Svg(text) {
   codes.push(checksum % 103);
   codes.push(106); // Stop
 
-  let x = 4;
+  let totalMods = 0;
+  for (const c of codes) {
+    const pat = CODE128_PATTERNS[c] || CODE128_PATTERNS[0];
+    for (let j = 0; j < pat.length; j++) {
+      totalMods += parseInt(pat[j], 10);
+    }
+  }
+
+  const modW = totalMods > 0 ? maxWidth / totalMods : 1;
+  let curMod = 0;
   const rects = [];
   for (const c of codes) {
     const pat = CODE128_PATTERNS[c] || CODE128_PATTERNS[0];
     for (let j = 0; j < pat.length; j++) {
       const w = parseInt(pat[j], 10);
       if (j % 2 === 0) {
-        rects.push(`<rect x="${x}" y="0" width="${w}" height="40" fill="#000"/>`);
+        rects.push(
+          `<rect x="${(x0 + curMod * modW).toFixed(2)}" y="${y0}" width="${(w * modW).toFixed(2)}" height="${height}" fill="#000000"/>`
+        );
       }
-      x += w;
+      curMod += w;
     }
   }
-  const totalW = x + 4;
-  return `<svg viewBox="0 0 ${totalW} 40" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">${rects.join("")}</svg>`;
+  return rects.join("");
 }
 
-function renderMatrixBadgeSvg(payload) {
-  // Compact deterministic visual verification matrix (native ^BQ QR is used in raw ZPL)
-  let hash = 2166136261;
-  for (let i = 0; i < payload.length; i++) {
-    hash ^= payload.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  const size = 11;
-  const cells = [];
-  const drawFinder = (ox, oy) => {
-    for (let y = 0; y < 3; y++) {
-      for (let x = 0; x < 3; x++) {
-        if (x === 1 && y === 1) continue;
-        cells.push(`<rect x="${ox + x}" y="${oy + y}" width="1" height="1" fill="#000"/>`);
-      }
-    }
-    cells.push(`<rect x="${ox + 1}" y="${oy + 1}" width="1" height="1" fill="#000"/>`);
-  };
-  drawFinder(0, 0);
-  drawFinder(size - 3, 0);
-  drawFinder(0, size - 3);
+function renderSticker50x25Svg(label) {
+  // 400 x 200 coordinate space = exact 2:1 physical 50 x 25 mm (203 DPI dots)
+  const rows = Array.isArray(label.qr_rows) ? label.qr_rows : [];
+  const n = rows.length || 29;
+  const modSize = n <= 29 ? 4 : 116 / n;
+  const qrSize = n * modSize;
+  const qx = Math.round(326 - qrSize / 2);
+  const qy = Math.round(114 - qrSize / 2);
 
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const inFinder = (x < 3 && y < 3) || (x >= size - 3 && y < 3) || (x < 3 && y >= size - 3);
-      if (inFinder) continue;
-      hash ^= (x * 31 + y * 17);
-      hash = Math.imul(hash, 16777619);
-      if ((hash >>> 0) % 2 === 0) {
-        cells.push(`<rect x="${x}" y="${y}" width="1" height="1" fill="#000"/>`);
+  const qrRects = [];
+  for (let r = 0; r < rows.length; r++) {
+    const row = rows[r];
+    let c = 0;
+    while (c < row.length) {
+      if (row[c] === "1") {
+        const start = c;
+        while (c < row.length && row[c] === "1") c++;
+        qrRects.push(
+          `<rect x="${(qx + start * modSize).toFixed(2)}" y="${(qy + r * modSize).toFixed(2)}" width="${((c - start) * modSize).toFixed(2)}" height="${modSize.toFixed(2)}" fill="#000000"/>`
+        );
+      } else {
+        c++;
       }
     }
   }
-  return `<svg viewBox="0 0 ${size} ${size}" xmlns="http://www.w3.org/2000/svg">${cells.join("")}</svg>`;
+
+  const barcodeRects = buildCode128Rects(label.primary_id, 12, 48, 234, 48);
+  const titleText = escapeHtml(label.title || "");
+  const badgeText = escapeHtml(label.badge || "AUDIT OK");
+  const idLine = escapeHtml(`${label.id_label || "IMEI"}: ${label.primary_id || ""}`);
+  const batLockLine = escapeHtml(`${label.bat_line || ""}  LOCK:${label.lock_status || "CLEAR"}`);
+  const tsGradeLine = escapeHtml(`${label.timestamp || ""}  GRD:${label.grade || "A"}  ${label.operator || "SPECINFO"}`);
+
+  return `
+    <svg viewBox="0 0 400 200" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">
+      <rect x="0" y="0" width="400" height="200" fill="#ffffff"/>
+      <text x="12" y="25" font-family="Inter, Arial, Helvetica, sans-serif" font-size="15.5" font-weight="800" fill="#000000">${titleText}</text>
+      <rect x="288" y="8" width="100" height="24" rx="3" fill="#000000"/>
+      <text x="338" y="24.5" text-anchor="middle" font-family="Inter, Arial, Helvetica, sans-serif" font-size="12" font-weight="800" fill="#ffffff">${badgeText}</text>
+      <rect x="12" y="38" width="376" height="2" fill="#000000"/>
+      <g shape-rendering="crispEdges">${barcodeRects}</g>
+      <text x="12" y="113" font-family="'JetBrains Mono', Consolas, 'Courier New', monospace" font-size="12.5" font-weight="700" fill="#000000">${idLine}</text>
+      <rect x="12" y="126" width="238" height="1.4" fill="#000000"/>
+      <text x="12" y="148" font-family="'JetBrains Mono', Consolas, 'Courier New', monospace" font-size="12" font-weight="700" fill="#000000">${batLockLine}</text>
+      <text x="12" y="171" font-family="'JetBrains Mono', Consolas, 'Courier New', monospace" font-size="10.5" font-weight="600" fill="#000000">${tsGradeLine}</text>
+      <g shape-rendering="crispEdges">
+        <rect x="${qx - 16}" y="${Math.max(41, qy - 15)}" width="${qrSize + 32}" height="${qrSize + 30}" fill="#ffffff"/>
+        ${qrRects.join("")}
+      </g>
+    </svg>`;
 }
 
 const state = {
@@ -278,6 +304,11 @@ function renderState(data) {
   const demoBtn = document.getElementById("btn-demo-toggle");
   demoBtn.textContent = `Demo Lab: ${data.settings.demo_mode ? "ON" : "OFF"}`;
 
+  const batchInp = document.getElementById("inp-active-batch");
+  if (batchInp && document.activeElement !== batchInp) {
+    batchInp.value = data.settings.active_batch_id || "BATCH-01";
+  }
+
   const t = data.tools || {};
   document.getElementById("tools-readout").textContent =
     `Tools: ADB=${t.adb_found ? (t.adb_version || "OK") : "missing"} | Fastboot=${t.fastboot_found ? "OK" : "missing"} | iOS(libimobiledevice)=${t.ios_tools_found ? "OK" : "missing"} | Zebra=${data.settings.printer_mode} (${data.settings.dpi} DPI${data.settings.auto_print_on_wipe ? ", Auto-Print ON" : ""})`;
@@ -430,13 +461,7 @@ window.rebootAndroid = async function (deviceId, mode) {
 
 function populateStickerModal(deviceId, label, zpl, dpi, feedbackErr = "") {
   state.activeStickerDeviceId = deviceId;
-  document.getElementById("stk-title").textContent = label.title;
-  document.getElementById("stk-badge").textContent = label.badge;
-  document.getElementById("stk-barcode-wrap").innerHTML = renderCode128Svg(label.primary_id);
-  document.getElementById("stk-id-text").textContent = `${label.id_label}: ${label.primary_id}`;
-  document.getElementById("stk-qr-wrap").innerHTML = renderMatrixBadgeSvg(label.qr_payload);
-  document.getElementById("stk-bat-lock").textContent = `${label.bat_line}  LOCK:${label.lock_status}`;
-  document.getElementById("stk-ts-grade").textContent = `${label.timestamp}  GRD:${label.grade}  ${label.operator}`;
+  document.getElementById("printable-sticker").innerHTML = renderSticker50x25Svg(label);
   document.getElementById("stk-dpi-label").textContent = `${dpi} DPI`;
   document.getElementById("stk-zpl-code").textContent = zpl;
 
@@ -517,6 +542,86 @@ function gatherSettingsFromForm() {
   };
 }
 
+function buildExportQueryString() {
+  const scope = document.getElementById("exp-scope").value;
+  const params = new URLSearchParams();
+  params.set("scope", scope);
+  if (scope === "batch") {
+    params.set("batch_id", document.getElementById("exp-batch-select").value || "");
+  } else if (scope === "date_range") {
+    params.set("date_from", document.getElementById("exp-date-from").value || "");
+    params.set("date_to", document.getElementById("exp-date-to").value || "");
+  }
+  if (document.getElementById("exp-exclude-demo").checked) {
+    params.set("exclude_demo", "1");
+  }
+  if (document.getElementById("exp-only-wiped").checked) {
+    params.set("only_wiped", "1");
+  }
+  return params.toString();
+}
+
+async function updateExportModalPreview() {
+  const scope = document.getElementById("exp-scope").value;
+  document.getElementById("grp-exp-batch").classList.toggle("hidden", scope !== "batch");
+  document.getElementById("grp-exp-dates").classList.toggle("hidden", scope !== "date_range");
+
+  const qs = buildExportQueryString();
+  const dlBtn = document.getElementById("btn-download-csv-now");
+  dlBtn.href = `/api/export/csv?${qs}`;
+
+  const countEl = document.getElementById("exp-match-count");
+  const listEl = document.getElementById("exp-preview-list");
+  try {
+    const res = await api(`/api/audit?${qs}`);
+    const cnt = res.count || 0;
+    countEl.textContent = `${cnt} device${cnt === 1 ? "" : "s"}`;
+    const rows = res.records || [];
+    if (rows.length === 0) {
+      listEl.innerHTML = `<div style="color:#64748b;">No records match the selected filter.</div>`;
+    } else {
+      listEl.innerHTML = rows.slice(0, 6).map((r) => {
+        const idVal = r.imei && r.imei !== "N/A" ? r.imei : r.serial_number;
+        return `<div class="exp-preview-row">
+          <span>[${escapeHtml(r.batch_id || "BATCH-01")}] ${escapeHtml(r.make_model)} (${escapeHtml(idVal)})</span>
+          <span>${escapeHtml(r.wipe_status)}</span>
+        </div>`;
+      }).join("") + (cnt > 6 ? `<div style="color:#64748b;padding-top:3px;">+ ${cnt - 6} more row(s) in CSV...</div>` : "");
+    }
+  } catch (err) {
+    countEl.textContent = "Error";
+    listEl.textContent = err.message;
+  }
+}
+
+async function openExportCsvModal() {
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const df = document.getElementById("exp-date-from");
+  const dt = document.getElementById("exp-date-to");
+  if (!df.value) df.value = todayIso;
+  if (!dt.value) dt.value = todayIso;
+
+  try {
+    const res = await api("/api/batches");
+    const sel = document.getElementById("exp-batch-select");
+    const batches = res.batches || [];
+    if (batches.length === 0) {
+      const active = res.active_batch_id || "BATCH-01";
+      sel.innerHTML = `<option value="${escapeHtml(active)}">${escapeHtml(active)} (0 devices)</option>`;
+    } else {
+      sel.innerHTML = batches.map((b) =>
+        `<option value="${escapeHtml(b.batch_id)}">${escapeHtml(b.batch_id)} — ${b.total_count} device(s) (${b.wiped_count || 0} wiped)</option>`
+      ).join("");
+      if (res.active_batch_id && batches.some((b) => b.batch_id === res.active_batch_id)) {
+        sel.value = res.active_batch_id;
+      }
+    }
+  } catch (_) {}
+
+  await updateExportModalPreview();
+  openModal("modal-export-csv");
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   // Close modals
   document.querySelectorAll("[data-close]").forEach((btn) => {
@@ -537,6 +642,33 @@ document.addEventListener("DOMContentLoaded", () => {
     await api("/api/demo/reset", { method: "POST", body: "{}" });
     state.lastAutoStickerTs = 0;
     await refreshState();
+  });
+
+  const batchInp = document.getElementById("inp-active-batch");
+  const saveActiveBatch = async () => {
+    const val = (batchInp.value || "").trim() || "BATCH-01";
+    batchInp.value = val;
+    try {
+      await api("/api/settings", {
+        method: "POST",
+        body: JSON.stringify({ active_batch_id: val }),
+      });
+      await refreshState();
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+  batchInp.addEventListener("change", saveActiveBatch);
+  batchInp.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      batchInp.blur();
+    }
+  });
+
+  document.getElementById("btn-export-csv").addEventListener("click", openExportCsvModal);
+  ["exp-scope", "exp-batch-select", "exp-date-from", "exp-date-to", "exp-exclude-demo", "exp-only-wiped"].forEach((id) => {
+    document.getElementById(id).addEventListener("change", updateExportModalPreview);
   });
 
   document.getElementById("btn-zebra-settings").addEventListener("click", openZebraSettingsModal);

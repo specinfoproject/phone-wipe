@@ -38,12 +38,13 @@
         <button id="btn-zebra-settings" class="btn btn-outline-teal">
           <span aria-hidden="true">🖨️</span> Zebra 50×25mm
         </button>
-        <a href="/api/export/csv" class="btn btn-ghost">Export Batch CSV</a>
+        <button id="btn-export-csv" class="btn btn-ghost">📊 Export Batch CSV</button>
         <button id="btn-support-top" class="btn btn-support">
           <span aria-hidden="true">♡</span> Support Project
         </button>
         <button id="btn-quit-app" class="btn btn-quit" title="Stop background server cleanly">
-          ⏻ Quit
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+          Quit
         </button>
       </div>
     </header>
@@ -55,6 +56,10 @@
           Checking local platform tools (ADB / Fastboot / iOS)...
         </div>
         <div class="toolbar-right">
+          <label class="batch-inline-box" title="Active delivery / pallet ID automatically stamped onto every wiped device">
+            <span>📦 Batch:</span>
+            <input type="text" id="inp-active-batch" maxlength="32" value="BATCH-01" placeholder="e.g. PALETA-04">
+          </label>
           <button id="btn-demo-reset" class="btn btn-xs btn-ghost">Reset Demo Slots</button>
           <button id="btn-refresh" class="btn btn-xs btn-ghost">Refresh USB-C</button>
         </div>
@@ -89,32 +94,14 @@
       <div class="modal-header">
         <div>
           <h2 id="sticker-modal-title">Zebra 50×25 mm (5×2.5 cm) Sticker Preview</h2>
-          <p class="modal-sub">Actual 1:1 thermal layout with scannable Code 128 barcode &amp; raw ZPL stream.</p>
+          <p class="modal-sub">Actual 1:1 vector thermal layout with scannable Code 128, ISO QR code &amp; raw ZPL stream.</p>
         </div>
         <button class="modal-close" data-close="modal-sticker" aria-label="Close">✕</button>
       </div>
 
       <div class="sticker-stage">
-        <!-- Printable 50x25mm Label Canvas -->
-        <div id="printable-sticker" class="sticker-50x25">
-          <div class="stk-top">
-            <span id="stk-title" class="stk-title">Samsung Galaxy S24 256GB</span>
-            <span id="stk-badge" class="stk-badge">WIPED OK</span>
-          </div>
-          <div class="stk-mid">
-            <div class="stk-left">
-              <div id="stk-barcode-wrap" class="stk-barcode-wrap"></div>
-              <div id="stk-id-text" class="stk-id-text">IMEI: 354829104829104</div>
-            </div>
-            <div class="stk-right">
-              <div id="stk-qr-wrap" class="stk-qr-wrap" title="Verification QR (native ZPL ^BQ on Zebra)"></div>
-            </div>
-          </div>
-          <div class="stk-bottom">
-            <div id="stk-bat-lock" class="stk-meta">BAT: 96% (42c) &nbsp; LOCK:CLEAR</div>
-            <div id="stk-ts-grade" class="stk-meta-sm">2026-12-01 13:45 &nbsp; GRD:A &nbsp; SPECINFO</div>
-          </div>
-        </div>
+        <!-- Proportional 1:1 Vector 50x25mm Label Canvas (400x200 viewBox) -->
+        <div id="printable-sticker" class="sticker-50x25" role="img" aria-label="50x25mm Thermal Label Preview"></div>
       </div>
 
       <div class="zpl-preview-wrap">
@@ -309,6 +296,76 @@
             🔄 Download / Update Official Google ADB
           </button>
           <span id="upd-adb-feedback" class="feedback-text"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Export Batch CSV Modal (Today / Session / Selected Batch / Date Range / Unlimited) -->
+  <div id="modal-export-csv" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="export-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="export-modal-title">Export Audit Batch CSV</h2>
+          <p class="modal-sub">Export today's wipes, current session, a specific pallet/batch ID, or custom date range (no row limit).</p>
+        </div>
+        <button class="modal-close" data-close="modal-export-csv" aria-label="Close">✕</button>
+      </div>
+
+      <div class="form-grid">
+        <label class="field">
+          <span>Export Scope</span>
+          <select id="exp-scope">
+            <option value="today">Today Only (Full Day)</option>
+            <option value="batch">Selected Batch / Lot ID</option>
+            <option value="session">Current Session (Since App Launch)</option>
+            <option value="date_range">Custom Date Range (From – To)</option>
+            <option value="all">Full History (All Records — Unlimited)</option>
+          </select>
+        </label>
+
+        <label class="field hidden" id="grp-exp-batch">
+          <span>Choose Batch / Lot ID</span>
+          <select id="exp-batch-select"></select>
+        </label>
+
+        <div class="field-row hidden" id="grp-exp-dates">
+          <label class="field">
+            <span>From Date (UTC)</span>
+            <input type="date" id="exp-date-from">
+          </label>
+          <label class="field">
+            <span>To Date (UTC)</span>
+            <input type="date" id="exp-date-to">
+          </label>
+        </div>
+
+        <label class="checkbox-field">
+          <input type="checkbox" id="exp-exclude-demo">
+          <span>Exclude <strong>Demo Lab</strong> simulated devices (real USB-C phones/tablets only)</span>
+        </label>
+
+        <label class="checkbox-field">
+          <input type="checkbox" id="exp-only-wiped">
+          <span>Export only <strong>WIPED &amp; VERIFIED</strong> devices (skip refused/locked)</span>
+        </label>
+
+        <div class="update-box">
+          <div class="kv-row" style="margin-bottom:6px;">
+            <span class="kv-key">Matching Records:</span>
+            <span class="kv-val ok" id="exp-match-count">0 devices</span>
+          </div>
+          <div id="exp-preview-list" class="exp-preview-list"></div>
+        </div>
+
+        <div class="modal-footer">
+          <span class="feedback-text" id="exp-filename-hint"></span>
+          <div class="modal-footer-btns">
+            <button type="button" class="btn btn-ghost" data-close="modal-export-csv">Cancel</button>
+            <a id="btn-download-csv-now" href="/api/export/csv?scope=today" class="btn btn-primary-teal">
+              ⬇️ Download CSV
+            </a>
+          </div>
         </div>
       </div>
     </div>
