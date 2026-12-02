@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SpecInfo PhoneWipe — Open-Source USB-C Audit, Wipe &amp; Zebra 50×25mm Lab</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Navigation Bar -->
+    <header class="topbar">
+      <div class="brand-group">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+            <rect x="6" y="2.5" width="12" height="19" rx="2.5" stroke="#14b8a6" stroke-width="1.8"/>
+            <line x1="10" y1="5.5" x2="14" y2="5.5" stroke="#14b8a6" stroke-width="1.6" stroke-linecap="round"/>
+            <rect x="9" y="8.5" width="6" height="6" rx="1" stroke="#38bdf8" stroke-width="1.5"/>
+            <circle cx="12" cy="18" r="1" fill="#14b8a6"/>
+          </svg>
+        </div>
+        <span class="brand-title">SpecInfo PhoneWipe</span>
+        <button id="btn-check-updates" class="pill pill-version" title="Check GitHub Releases for new versions">
+          v1.1.0 • Check Updates
+        </button>
+        <span class="pill pill-muted">MIT • OFFLINE</span>
+      </div>
+
+      <div class="hub-status" id="hub-status">
+        <span class="pulse-dot"></span>
+        <span id="hub-status-text">USB-C Hub Active: 0 Devices Connected</span>
+      </div>
+
+      <div class="top-actions">
+        <button id="btn-demo-toggle" class="btn btn-ghost" title="Toggle simulated 4-port USB-C lab">
+          Demo Lab: ON
+        </button>
+        <button id="btn-zebra-settings" class="btn btn-outline-teal">
+          <span aria-hidden="true">🖨️</span> Zebra 50×25mm
+        </button>
+        <a href="/api/export/csv" class="btn btn-ghost">Export Batch CSV</a>
+        <button id="btn-support-top" class="btn btn-support">
+          <span aria-hidden="true">♡</span> Support Project
+        </button>
+        <button id="btn-quit-app" class="btn btn-quit" title="Stop background server cleanly">
+          ⏻ Quit
+        </button>
+      </div>
+    </header>
+
+    <!-- Main 2-Column USB-C Port Grid -->
+    <main class="main-workspace">
+      <div class="toolbar-strip">
+        <div class="tools-readout" id="tools-readout">
+          Checking local platform tools (ADB / Fastboot / iOS)...
+        </div>
+        <div class="toolbar-right">
+          <button id="btn-demo-reset" class="btn btn-xs btn-ghost">Reset Demo Slots</button>
+          <button id="btn-refresh" class="btn btn-xs btn-ghost">Refresh USB-C</button>
+        </div>
+      </div>
+
+      <section id="device-grid" class="device-grid" aria-live="polite">
+        <!-- Rendered dynamically by app.js -->
+      </section>
+    </main>
+
+    <!-- Bottom Terminal Console + Non-Intrusive Support Banner -->
+    <footer class="bottom-dock">
+      <div class="console-bar" id="console-bar">
+        <div class="console-line">[--:--:--] Initialising local USB-C watcher...</div>
+      </div>
+      <div class="support-strip">
+        <div class="support-summary" id="session-summary">
+          Session: 0 devices wiped cleanly • 100% Free &amp; Open Source (Zero per-wipe fees)
+        </div>
+        <div class="support-links">
+          <button id="btn-support-bottom" class="btn btn-sm btn-ghost-support">
+            Support on Payhip / GitHub
+          </button>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Sticker Preview & Print Modal (50 x 25 mm) -->
+  <div id="modal-sticker" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sticker-modal-title">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <div>
+          <h2 id="sticker-modal-title">Zebra 50×25 mm (5×2.5 cm) Sticker Preview</h2>
+          <p class="modal-sub">Actual 1:1 thermal layout with scannable Code 128 barcode &amp; raw ZPL stream.</p>
+        </div>
+        <button class="modal-close" data-close="modal-sticker" aria-label="Close">✕</button>
+      </div>
+
+      <div class="sticker-stage">
+        <!-- Printable 50x25mm Label Canvas -->
+        <div id="printable-sticker" class="sticker-50x25">
+          <div class="stk-top">
+            <span id="stk-title" class="stk-title">Samsung Galaxy S24 256GB</span>
+            <span id="stk-badge" class="stk-badge">WIPED OK</span>
+          </div>
+          <div class="stk-mid">
+            <div class="stk-left">
+              <div id="stk-barcode-wrap" class="stk-barcode-wrap"></div>
+              <div id="stk-id-text" class="stk-id-text">IMEI: 354829104829104</div>
+            </div>
+            <div class="stk-right">
+              <div id="stk-qr-wrap" class="stk-qr-wrap" title="Verification QR (native ZPL ^BQ on Zebra)"></div>
+            </div>
+          </div>
+          <div class="stk-bottom">
+            <div id="stk-bat-lock" class="stk-meta">BAT: 96% (42c) &nbsp; LOCK:CLEAR</div>
+            <div id="stk-ts-grade" class="stk-meta-sm">2026-12-01 13:45 &nbsp; GRD:A &nbsp; SPECINFO</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="zpl-preview-wrap">
+        <div class="zpl-header">
+          <span>Generated Raw ZPL (<span id="stk-dpi-label">203 DPI</span>)</span>
+          <button id="btn-copy-zpl" class="btn btn-xs btn-ghost">Copy ZPL</button>
+        </div>
+        <pre id="stk-zpl-code" class="zpl-code"></pre>
+      </div>
+
+      <div class="modal-footer">
+        <div id="stk-print-feedback" class="feedback-text"></div>
+        <div class="modal-footer-btns">
+          <button id="btn-system-print-sticker" class="btn btn-ghost">Print 50×25mm (System Dialog)</button>
+          <button id="btn-send-zebra-raw" class="btn btn-primary-teal">Send RAW ZPL to Zebra</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Zebra Settings Modal -->
+  <div id="modal-zebra" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="zebra-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="zebra-modal-title">Zebra 50×25 mm Printer Settings</h2>
+          <p class="modal-sub">UK Windows-first RAW spooler (`winspool.drv`), LAN port 9100, Linux USB/CUPS, or Browser fallback.</p>
+        </div>
+        <button class="modal-close" data-close="modal-zebra" aria-label="Close">✕</button>
+      </div>
+
+      <form id="zebra-form" class="form-grid">
+        <label class="field">
+          <span>Print Transport Mode</span>
+          <select id="cfg-printer-mode" name="printer_mode">
+            <option value="windows_raw">Windows Installed Printer (RAW ZPL Spooler)</option>
+            <option value="tcp_raw">Network Zebra Printer (TCP Socket Port 9100)</option>
+            <option value="linux_usb_cups">Linux USB (/dev/usb/lp0) or CUPS Raw Queue</option>
+            <option value="browser_50x25">Browser 50×25mm Preview / Universal System Print</option>
+          </select>
+        </label>
+
+        <div class="field" id="grp-windows-printer">
+          <span>Windows Printer Name <button type="button" id="btn-refresh-printers" class="link-btn">Refresh List</button></span>
+          <div class="combo-row">
+            <select id="cfg-printer-select"></select>
+            <input type="text" id="cfg-windows-printer-name" name="windows_printer_name" placeholder="e.g. ZDesigner ZD421-203dpi ZPL">
+          </div>
+        </div>
+
+        <div class="field-row" id="grp-tcp">
+          <label class="field">
+            <span>Zebra IP / Hostname</span>
+            <input type="text" id="cfg-tcp-host" name="tcp_host" placeholder="192.168.1.50">
+          </label>
+          <label class="field">
+            <span>TCP Port</span>
+            <input type="number" id="cfg-tcp-port" name="tcp_port" value="9100">
+          </label>
+        </div>
+
+        <label class="field" id="grp-linux">
+          <span>Linux USB Device Node or CUPS Queue</span>
+          <input type="text" id="cfg-linux-target" name="linux_device_or_queue" placeholder="/dev/usb/lp0 or Zebra_ZD421">
+        </label>
+
+        <div class="field-row">
+          <label class="field">
+            <span>Thermal Resolution</span>
+            <select id="cfg-dpi" name="dpi">
+              <option value="203">203 DPI (8 dots/mm — GK420d, ZD220, ZD420)</option>
+              <option value="300">300 DPI (12 dots/mm — ZD421-300dpi)</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Operator Initials / Bench ID</span>
+            <input type="text" id="cfg-operator-tag" name="operator_tag" maxlength="10" placeholder="SPECINFO">
+          </label>
+        </div>
+
+        <label class="checkbox-field">
+          <input type="checkbox" id="cfg-auto-print" name="auto_print_on_wipe">
+          <span><strong>Auto-print 50×25 mm sticker</strong> immediately after a verified wipe completes</span>
+        </label>
+
+        <div class="modal-footer">
+          <div id="cfg-feedback" class="feedback-text"></div>
+          <div class="modal-footer-btns">
+            <button type="button" id="btn-test-print-50x25" class="btn btn-outline-teal">Test Print 50×25mm</button>
+            <button type="submit" class="btn btn-primary-teal">Save Settings</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Support Open Source Modal (100% Voluntary, UK Payhip MoR / GitHub) -->
+  <div id="modal-support" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="support-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="support-modal-title">Support SpecInfo PhoneWipe (MIT Open Source)</h2>
+          <p class="modal-sub">100% free, offline, and zero per-wipe fees. No locked features, ever.</p>
+        </div>
+        <button class="modal-close" data-close="modal-support" aria-label="Close">✕</button>
+      </div>
+
+      <div class="support-body">
+        <p>
+          Commercial ITAD platforms typically charge <strong>£2–£4 per wiped device</strong>.
+          <strong>SpecInfo PhoneWipe</strong> runs locally on your bench with zero cloud tracking and zero security bypasses.
+          If this project saves your workshop time or licensing fees, you can voluntarily support development:
+        </p>
+
+        <div class="support-cards">
+          <a href="https://payhip.com/b/p9U7E" target="_blank" rel="noopener noreferrer" class="support-link-card">
+            <strong>❤️ Monthly / One-Time Supporter (Payhip UK)</strong>
+            <span>£3 / £9 / £25 monthly or £5 one-time via Card, Apple Pay &amp; Google Pay (UK Merchant of Record).</span>
+          </a>
+          <a href="https://payhip.com/SpecInfo" target="_blank" rel="noopener noreferrer" class="support-link-card">
+            <strong>☕ Payhip UK Store &amp; Engineering Packs</strong>
+            <span>Browse all SpecInfo ITAD A4 printable runbooks &amp; ZPL bundles.</span>
+          </a>
+          <a href="https://specinfo.org/store/" target="_blank" rel="noopener noreferrer" class="support-link-card">
+            <strong>🛠️ SpecInfo Engineering Store</strong>
+            <span>Refurbisher runbooks, ZPL bundles &amp; hardware lab toolkits.</span>
+          </a>
+          <a href="https://github.com/specinfoproject" target="_blank" rel="noopener noreferrer" class="support-link-card">
+            <strong>⭐ Star &amp; Sponsor on GitHub</strong>
+            <span>Follow open-source releases under <code>github.com/specinfoproject</code>.</span>
+          </a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- On-Demand Software & ADB Engine Update Modal -->
+  <div id="modal-updates" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="updates-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="updates-modal-title">Updates &amp; Platform Tools</h2>
+          <p class="modal-sub">Zero background tracking — connects to GitHub / Google only when requested.</p>
+        </div>
+        <button class="modal-close" data-close="modal-updates" aria-label="Close">✕</button>
+      </div>
+
+      <div class="update-box">
+        <div class="kv-table">
+          <div class="kv-row">
+            <span class="kv-key">Installed Version:</span>
+            <span class="kv-val" id="upd-installed-ver">v1.1.0</span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-key">GitHub Release Status:</span>
+            <span class="kv-val" id="upd-latest-status">Click "Check GitHub Now"</span>
+          </div>
+        </div>
+
+        <pre id="upd-release-notes" class="zpl-code hidden" style="margin-top:10px;"></pre>
+
+        <div class="update-actions-row">
+          <button type="button" id="btn-run-update-check" class="btn btn-outline-teal">
+            🔍 Check GitHub Now
+          </button>
+          <a id="btn-download-release" href="https://github.com/specinfoproject/phone-wipe/releases" target="_blank" rel="noopener noreferrer" class="btn btn-primary-teal hidden">
+            ⬇️ Download Update
+          </a>
+          <button type="button" id="btn-view-changelog" class="btn btn-ghost">
+            📋 Local Changelog
+          </button>
+          <a id="btn-open-releases-page" href="https://github.com/specinfoproject/phone-wipe/releases" target="_blank" rel="noopener noreferrer" class="btn btn-ghost">
+            GitHub Releases ↗
+          </a>
+        </div>
+
+        <label class="checkbox-field" style="margin-top:12px;">
+          <input type="checkbox" id="cfg-startup-update-check">
+          <span>Check for new GitHub releases automatically on startup <em>(opt-in)</em></span>
+        </label>
+      </div>
+
+      <div class="update-box" style="margin-top:14px;">
+        <div class="kv-table">
+          <div class="kv-row">
+            <span class="kv-key">Google ADB / Fastboot:</span>
+            <span class="kv-val" id="upd-adb-version">Checking...</span>
+          </div>
+        </div>
+        <div class="update-actions-row" style="margin-top:10px;">
+          <button type="button" id="btn-update-adb" class="btn btn-ghost">
+            🔄 Download / Update Official Google ADB
+          </button>
+          <span id="upd-adb-feedback" class="feedback-text"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
