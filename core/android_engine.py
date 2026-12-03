@@ -55,20 +55,101 @@ def _parse_storage_gb(adb_bin: str, serial: str) -> str:
         return "N/A"
 
 
+def _parse_imei(adb_bin: str, serial: str) -> str:
+    """Read 15-digit IMEI on Android 10-15 via standard shell parcel call (fallback N/A for Wi-Fi tablets)."""
+    for cmd_args in (
+        ["service", "call", "iphonesubinfo", "1", "s16", "com.android.shell"],
+        ["service", "call", "iphonesubinfo", "1"],
+    ):
+        try:
+            res = _run_cmd([adb_bin, "-s", serial, "shell", *cmd_args], timeout=3.0)
+            if res.returncode == 0 and "'" in res.stdout:
+                chunks = re.findall(r"'([^']*)'", res.stdout)
+                digits = re.sub(r"[^0-9]", "", "".join(chunks))
+                if 14 <= len(digits) <= 16:
+                    return digits[:15]
+        except Exception:
+            pass
+    return "N/A"
+
+
+SAMSUNG_MODEL_PREFIXES: Dict[str, str] = {
+    "SM-S938": "Samsung Galaxy S25 Ultra",
+    "SM-S936": "Samsung Galaxy S25+",
+    "SM-S931": "Samsung Galaxy S25",
+    "SM-S928": "Samsung Galaxy S24 Ultra",
+    "SM-S926": "Samsung Galaxy S24+",
+    "SM-S921": "Samsung Galaxy S24",
+    "SM-S721": "Samsung Galaxy S24 FE",
+    "SM-S918": "Samsung Galaxy S23 Ultra",
+    "SM-S916": "Samsung Galaxy S23+",
+    "SM-S911": "Samsung Galaxy S23",
+    "SM-S711": "Samsung Galaxy S23 FE",
+    "SM-S908": "Samsung Galaxy S22 Ultra",
+    "SM-S906": "Samsung Galaxy S22+",
+    "SM-S901": "Samsung Galaxy S22",
+    "SM-G998": "Samsung Galaxy S21 Ultra",
+    "SM-G996": "Samsung Galaxy S21+",
+    "SM-G991": "Samsung Galaxy S21",
+    "SM-G990": "Samsung Galaxy S21 FE",
+    "SM-A556": "Samsung Galaxy A55 5G",
+    "SM-A546": "Samsung Galaxy A54 5G",
+    "SM-A536": "Samsung Galaxy A53 5G",
+    "SM-A528": "Samsung Galaxy A52s 5G",
+    "SM-A356": "Samsung Galaxy A35 5G",
+    "SM-A346": "Samsung Galaxy A34 5G",
+    "SM-A256": "Samsung Galaxy A25 5G",
+    "SM-A156": "Samsung Galaxy A15 5G",
+    "SM-A155": "Samsung Galaxy A15",
+    "SM-F956": "Samsung Galaxy Z Fold6",
+    "SM-F946": "Samsung Galaxy Z Fold5",
+    "SM-F741": "Samsung Galaxy Z Flip6",
+    "SM-F731": "Samsung Galaxy Z Flip5",
+    "SM-X710": "Samsung Galaxy Tab S9",
+    "SM-X510": "Samsung Galaxy Tab S9 FE",
+}
+
+
+def _friendly_android_model(manu: str, model: str, market_name: str) -> str:
+    m_clean = (model or "").strip()
+    mkt = (market_name or "").strip()
+    if mkt and len(mkt) >= 3:
+        return mkt if manu.lower() in mkt.lower() else f"{manu} {mkt}".strip()
+    up = m_clean.upper()
+    for prefix, friendly in SAMSUNG_MODEL_PREFIXES.items():
+        if up.startswith(prefix):
+            return friendly
+    if not m_clean:
+        return "Android Device"
+    return m_clean if manu.lower() in m_clean.lower() else f"{manu} {m_clean}".strip()
+
+
 def _parse_battery(adb_bin: str, serial: str) -> Dict[str, str]:
     health_pct = "N/A"
     cycles = "N/A"
+    samsung_usage_cycles: Optional[int] = None
     try:
         res = _run_cmd([adb_bin, "-s", serial, "shell", "dumpsys", "battery"], timeout=3.0)
         if res.returncode == 0:
             for line in res.stdout.splitlines():
-                low = line.strip().lower()
-                if low.startswith("level:"):
-                    health_pct = f"{line.split(':', 1)[1].strip()}%"
-                elif "cycle" in low and ":" in low:
-                    val = re.sub(r"[^0-9]", "", line.split(":", 1)[1])
-                    if val:
-                        cycles = val
+                if ":" not in line:
+                    continue
+                k_raw, v_raw = line.split(":", 1)
+                key = k_raw.strip().lower()
+                val_str = v_raw.strip()
+                if key == "level" and val_str.isdigit():
+                    health_pct = f"{val_str}%"
+                elif key in ("cycle count", "cycle_count", "charge_cycle") and val_str.isdigit():
+                    c_int = int(val_str)
+                    if 0 < c_int <= 9999:
+                        cycles = str(c_int)
+                elif key == "msavedbatteryusage" and val_str.isdigit():
+                    # Samsung One UI stores 100 units per full 100% discharge cycle
+                    c_est = int(val_str) // 100
+                    if 0 < c_est <= 9999:
+                        samsung_usage_cycles = c_est
+        if cycles == "N/A" and samsung_usage_cycles is not None:
+            cycles = str(samsung_usage_cycles)
     except Exception:
         pass
     return {"health": health_pct, "cycles": cycles}
@@ -108,7 +189,8 @@ def scan_android_devices(base_dir: Path) -> Dict[str, Any]:
 
     if adb_bin:
         try:
-            res = _run_cmd([adb_bin, "devices", "-l"], timeout=4.0)
+            # 8s timeout allows cold-start ADB server spawn on Windows Defender first run
+            res = _run_cmd([adb_bin, "devices", "-l"], timeout=8.0)
             if res.returncode == 0:
                 port_idx = 1
                 for line in res.stdout.splitlines()[1:]:
@@ -125,20 +207,21 @@ def scan_android_devices(base_dir: Path) -> Dict[str, Any]:
                                 "id": f"android-{serial}",
                                 "port_label": f"PORT {port_idx:02d} • USB-C",
                                 "platform": "android",
-                                "make_model": "Android Device (ADB Unauthorized)",
+                                "make_model": "Android Device (Tap 'Allow' on Phone)",
                                 "storage_gb": "N/A",
-                                "os_version": "Android",
+                                "os_version": "Android ADB",
                                 "serial_number": serial,
                                 "imei": "N/A",
                                 "battery_health_pct": "N/A",
                                 "battery_cycles": "N/A",
-                                "encryption_state": "Unknown",
-                                "lock_status": "LOCKED",
+                                "encryption_state": "Awaiting ADB Auth",
+                                "lock_status": "GUIDANCE",
                                 "lock_detail": "Tap 'Allow USB Debugging' on phone screen",
                                 "grade": "A",
                                 "status": "UNAUTHORIZED",
                                 "progress": 0,
                                 "wipe_method": "ADB / Fastboot",
+                                "operator_hint": "Unlock your phone screen and tap 'Always allow' -> 'Allow' on the USB Debugging popup. If the popup disappeared, unplug & replug the USB-C cable.",
                                 "audit_id": None,
                                 "sha256_hash": "",
                                 "is_demo": False,
@@ -152,7 +235,10 @@ def scan_android_devices(base_dir: Path) -> Dict[str, Any]:
 
                     manu = _adb_prop(adb_bin, serial, "ro.product.manufacturer").title()
                     model = _adb_prop(adb_bin, serial, "ro.product.model") or "Android Device"
-                    make_model = model if manu.lower() in model.lower() else f"{manu} {model}".strip()
+                    market = _adb_prop(adb_bin, serial, "ro.product.marketname") or _adb_prop(
+                        adb_bin, serial, "ro.config.marketing_name"
+                    )
+                    make_model = _friendly_android_model(manu, model, market)
                     os_ver = _adb_prop(adb_bin, serial, "ro.build.version.release") or "?"
                     crypto_state = _adb_prop(adb_bin, serial, "ro.crypto.state") or "unknown"
                     crypto_type = _adb_prop(adb_bin, serial, "ro.crypto.type") or ""
@@ -164,6 +250,7 @@ def scan_android_devices(base_dir: Path) -> Dict[str, Any]:
                     bat = _parse_battery(adb_bin, serial)
                     locks = _check_android_locks(adb_bin, serial)
                     storage = _parse_storage_gb(adb_bin, serial)
+                    imei = _parse_imei(adb_bin, serial)
 
                     devices.append(
                         {
@@ -174,7 +261,7 @@ def scan_android_devices(base_dir: Path) -> Dict[str, Any]:
                             "storage_gb": storage,
                             "os_version": f"Android {os_ver}",
                             "serial_number": serial,
-                            "imei": "N/A",
+                            "imei": imei,
                             "battery_health_pct": bat["health"],
                             "battery_cycles": bat["cycles"],
                             "encryption_state": enc_label,

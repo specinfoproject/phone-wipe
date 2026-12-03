@@ -39,13 +39,24 @@ chmod +x start.sh
 
 ---
 
+## 📲 On-Device Preparation (If Status Shows `OFFLINE / CHARGING`)
+
+Smartphones default to charge-only mode over USB-C. Toggle **`Demo Lab: ON` → `OFF`** when connecting real hardware, then:
+- **Android (Samsung, Pixel, Xiaomi, Motorola, OnePlus):**
+  1. Set the USB notification mode to **File transfer / Android Auto (MTP)**.
+  2. Go to **Settings → About phone → tap Build number 7×**, then open **Developer options → enable USB debugging** *(on **Samsung One UI 6/7**, first turn OFF **Settings → Security & privacy → Auto Blocker** if USB debugging is greyed out; on **Xiaomi**, also enable **USB debugging (Security settings)**)*.
+  3. Tap **Always allow → Allow** on the phone prompt, and sign out of **Google / Samsung / Xiaomi accounts** before clicking `Wipe`.
+- **iPhone / iPad:** Unlock screen → tap **Trust** + enter passcode, and sign out of **Apple ID / Find My** before wiping *(or hold **Side Button** while plugging USB-C for PIN-free Recovery Mode `05ac:1281`)*.
+
+---
+
 ## 🏷️ Zebra 50×25 mm (5×2.5 cm) Sticker Printing
 
 Install any Zebra thermal printer (**GK420d, ZD220, ZD420, ZD421, LP2844**) normally in Windows or CUPS, open **`🖨️ Zebra 50×25mm`** in the top bar, and pick your transport:
 - **Windows Installed Printer (RAW ZPL Spooler):** Zero extra drivers/packages — sends raw ZPL (`^XA ... ^XZ`) straight to `winspool.drv` (`RAW` datatype).
 - **Network Zebra (TCP Port 9100):** Direct LAN socket to Zebra IP.
 - **Linux USB / CUPS:** `/dev/usb/lp0` or `lp -d <queue> -o raw`.
-- **Browser 50×25mm Preview:** Generates a 1:1 scannable **Code 128 SVG** sticker printable from any browser (`@page { size: 50mm 25mm; }`).
+- **Browser 50×25mm Preview:** Generates a 1:1 proportional vector `<svg viewBox="0 0 400 200">` sticker with scannable **Code 128 + ISO/IEC 18004 QR Code** printable from any browser (`@page { size: 50mm 25mm; }`).
 
 Enable **`Auto-print 50×25 mm sticker immediately after verified wipe`** so Zebra automatically spits out the back-cover sticker as soon as a phone finishes wiping.
 

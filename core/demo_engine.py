@@ -120,7 +120,7 @@ PORT05_PROFILES: Dict[str, Dict[str, Any]] = {
         "usb_vid_pid": "04e8:6860",
         "usb_mode": "samsung_offline",
         "demo_port05_mode": "offline_charging",
-        "operator_hint": "Phone is OFF (charging only) or PIN-locked. Turn ON & enable USB Debugging, OR hold Vol+ + Power (with USB-C cable plugged in) -> Wipe data/factory reset.",
+        "operator_hint": "If ON: set USB to File Transfer, turn OFF Samsung Auto Blocker (One UI 6/7), enable USB Debugging & tap Allow. If OFF/PIN-locked: hold Vol+ + Power (with USB-C plugged in) -> Wipe data/factory reset.",
         "audit_id": None,
         "sha256_hash": "",
         "is_demo": True,

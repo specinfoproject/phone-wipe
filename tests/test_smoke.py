@@ -171,17 +171,24 @@ class SpecInfoPhoneWipeTests(unittest.TestCase):
         fb = classify_usb_device("18d1", "4ee0", serial="PIX001")
         self.assertEqual(fb["usb_mode"], "android_fastboot")
 
-        # Windows composite interfaces MI_00 & MI_01 for one physical phone must collapse to 1 entry
+        # Windows composite interfaces MI_00 & MI_01 (including 6&... bus IDs) must collapse to 1 entry
         pnp_rows = [
-            {"Name": "SAMSUNG Mobile USB Composite Device", "PNPDeviceID": r"USB\VID_04E8&PID_6860\R5CX109SPEC"},
-            {"Name": "SAMSUNG Mobile USB Modem", "PNPDeviceID": r"USB\VID_04E8&PID_6860&MI_00\R5CX109SPEC&0000"},
-            {"Name": "SAMSUNG Android ADB Interface", "PNPDeviceID": r"USB\VID_04E8&PID_6860&MI_01\R5CX109SPEC&0001"},
+            {"Name": "USB Composite Device", "PNPDeviceID": r"USB\VID_04E8&PID_6863\RZCW307FHVE", "ConfigManagerErrorCode": 0},
+            {"Name": "Remote NDIS based Internet Sharing Device", "PNPDeviceID": r"USB\VID_04E8&PID_6863&MI_00\6&1A2B3C&0&0000", "ConfigManagerErrorCode": 0},
+            {"Name": "ADB Interface", "PNPDeviceID": r"USB\VID_04E8&PID_6863&MI_01\6&1A2B3C&0&0001", "ConfigManagerErrorCode": 28},
         ]
         parsed = parse_windows_pnp_entries(pnp_rows)
         self.assertEqual(len(parsed), 1)
+        self.assertEqual(parsed[0][2], "RZCW307FHVE")
+        self.assertTrue(parsed[0][5])  # driver_missing=True from Code 28
+
+        rndis_cards = merge_usb_detections([], parsed)
+        self.assertEqual(len(rndis_cards), 1)
+        self.assertEqual(rndis_cards[0]["usb_mode"], "samsung_rndis")
+        self.assertIn("Tethering", rndis_cards[0]["make_model"])
 
         # Deduplicate against an already active ADB device with the same serial
-        active_adb = [{"platform": "android", "serial_number": "R5CX109SPEC", "is_demo": False}]
+        active_adb = [{"platform": "android", "serial_number": "RZCW307FHVE", "is_demo": False}]
         merged = merge_usb_detections(active_adb, parsed)
         self.assertEqual(len(merged), 0)
 

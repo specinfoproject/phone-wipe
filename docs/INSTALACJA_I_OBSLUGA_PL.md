@@ -41,7 +41,29 @@ Jeśli korzystasz z gotowej paczki **`release/SpecInfo-PhoneWipe-Windows-Portabl
 
 ---
 
-## 2. Pierwsze uruchomienie
+## 2. Co ustawić w telefonie po podpięciu kabla (gdy widać `OFFLINE / CHARGING`)
+
+Domyślnie każdy smartfon po podpięciu USB-C wchodzi w tryb samego ładowania ze względów bezpieczeństwa. Jeśli podpinasz fizyczny telefon, najpierw kliknij u góry **`Demo Lab: ON` → `OFF`** (żeby ukryć symulowane porty demonstracyjne), a następnie ustaw w telefonie:
+
+### 🤖 Telefony i tablety z Androidem (Samsung, Pixel, Xiaomi, Motorola, OnePlus)
+1. **Tryb połączenia USB:** po wpięciu kabla ściągnij górną belkę powiadomień → kliknij powiadomienie *Ładowanie urządzenia przez USB* → przełącz z *Tylko ładowanie* na **Przesyłanie plików / Android Auto (MTP)**.
+2. **Włączenie Debugowania USB (wymagane do pełnego odczytu IMEI, GB, baterii i wipe'u z kliknięcia):**
+   * Wejdź w **Ustawienia → Informacje o telefonie** *(w Samsungu jeszcze: **Informacje o oprogramowaniu**)*.
+   * Stuknij **7 razy szybko w „Numer wersji” / „Numer kompilacji”** (podaj PIN ekranu, jeśli zapyta — odblokuje to *Opcje programistyczne*).
+   * Cofnij się do **Ustawienia → Opcje programistyczne** *(lub Ustawienia → System → Opcje programistyczne)* i włącz **Debugowanie USB**.
+   * **Ważne w nowych Samsungach (One UI 6 / 7 — np. S23, S24, A54, A55):** jeśli przełącznik *Debugowanie USB* jest wyszarzony i nie da się go kliknąć, wejdź w **Ustawienia → Bezpieczeństwo i prywatność → Automatyczna blokada (Auto Blocker)** i ją **wyłącz** (Samsung domyślnie blokuje tam transmisję komend po USB).
+   * **Ważne w Xiaomi / Redmi / POCO (MIUI / HyperOS):** w *Opcjach programistycznych* włącz dodatkowo drugi przełącznik niżej: **Debugowanie USB (ustawienia bezpieczeństwa)**.
+3. **Autoryzacja klucza RSA na ekranie:** po włączeniu Debugowania USB wyskoczy na telefonie okienko *„Zezwolić na debugowanie USB?”* → zaznacz **`[✓] Zawsze zezwalaj z tego komputera`** i kliknij **Zezwól**. W ciągu 1–2 sekund karta zmieni status z `OFFLINE / CHARGING` na zielone **`READY`**.
+4. **Wylogowanie kont przed czyszczeniem (`Wipe`):** w **Ustawienia → Konta** usuń konto **Google** (oraz konto Samsung/Xiaomi). Jeśli konto Google pozostanie aktywne, program celowo zablokuje wipe (`FRP` / `HTTP 403`), chroniąc przed zablokowaniem telefonu po resecie.
+
+### 🍎 iPhone oraz iPad (iOS / iPadOS)
+1. Odblokuj ekran po wpięciu kabla, kliknij na komunikacie **„Zaufaj” (Zaufaj temu komputerowi)** i zatwierdź kodem blokady ekranu.
+2. *(Jeśli iPhone nie reaguje na kabel po dłuższej blokadzie: w **Ustawienia → Face ID i kod** włącz na dole opcję **Akcesoria**).*
+3. Przed czyszczeniem wyloguj **Apple ID / Znajdź (Find My)** w Ustawieniach, aby po czystym wgraniu systemu nie włączyła się blokada *Activation Lock*.
+
+---
+
+## 3. Uruchamianie programu ze źródeł (opcjonalnie)
 
 ### Windows 10 / 11
 1. Skopiuj cały katalog `phone-wipe/` np. do `C:\SpecInfo-PhoneWipe\`.
@@ -65,7 +87,7 @@ python3 app.py --host 127.0.0.1 --port 8765 --no-browser --demo
 
 ---
 
-## 3. Konfiguracja drukarki Zebra 50×25 mm (5×2.5 cm)
+## 4. Konfiguracja drukarki Zebra 50×25 mm (5×2.5 cm) i eksport Batch CSV
 
 Kliknij **`🖨️ Zebra 50×25mm`** w górnym pasku aplikacji, aby otworzyć konfigurację:
 
@@ -74,7 +96,9 @@ Kliknij **`🖨️ Zebra 50×25mm`** w górnym pasku aplikacji, aby otworzyć ko
 | **`Windows Installed Printer (RAW ZPL Spooler)`** | Zebra podpięta po USB do Windowsa | Wysyła surowy kod ZPL (`^XA ... ^XZ`) bezpośrednio przez `winspool.drv` (`RAW`) bez narzutów i błędów skalowania sterownika. |
 | **`Network Zebra Printer (TCP Socket Port 9100)`** | Zebra z portem Ethernet / Wi-Fi | Wysyła ZPL wprost na `IP:9100` (działa bez sterowników na Windows i Linux). |
 | **`Linux USB (/dev/usb/lp0) or CUPS Raw Queue`** | Zebra na Linuxie | Zapisuje bajty ZPL do `/dev/usb/lp0` lub przez `lp -d <kolejka> -o raw`. |
-| **`Browser 50×25mm Preview / Universal System Print`** | Test bez drukarki lub inna drukarka (Brother/Dymo) | Otwiera podgląd 1:1 ze skanowalnym **Code 128 SVG** i drukuje przez `@page { size: 50mm 25mm; }`. |
+| **`Browser 50×25mm Preview / Universal System Print`** | Test bez drukarki lub inna drukarka (Brother/Dymo) | Otwiera wektorowy podgląd 1:1 ze skanowalnym **Code 128 + ISO QR Code SVG** i drukuje przez `@page { size: 50mm 25mm; }`. |
+
+* **Zarządzanie partiami (`📦 Batch`) i `📊 Export Batch CSV`:** na pasku nad kartami wpisz nazwę dostawy/palety (np. `PALETA-04` + `Enter`). Klikając **`📊 Export Batch CSV`**, możesz wyeksportować do Excela sam **dzisiejszy dzień**, **wybrany Batch**, **bieżącą sesję**, **zakres dat** lub **pełną historię bez limitu wierszy** (z opcją odfiltrowania rekordów testowych z `Demo Lab`).
 
 ### Ważne ustawienia przed drukiem na rolce 50×25 mm:
 1. **Rozdzielczość (`Thermal Resolution`):**
@@ -89,7 +113,7 @@ Kliknij **`🖨️ Zebra 50×25mm`** w górnym pasku aplikacji, aby otworzyć ko
 
 ---
 
-## 4. Wyłączone i zablokowane PIN-em telefony (Detektor `VID:PID`)
+## 5. Wyłączone i zablokowane PIN-em telefony (Detektor `VID:PID`)
 
 Gdy podepniesz **całkowicie wyłączony** telefon kablem USB-C bez wciskania przycisków, przechodzi on tylko w ładowanie baterii. Moduł `core/usb_detector.py` rozpoznaje jednak surowe identyfikatory **USB `VID:PID`** i wyświetla na karcie dokładną instrukcję dla technika:
 
@@ -106,7 +130,10 @@ Gdy podepniesz **całkowicie wyłączony** telefon kablem USB-C bez wciskania pr
 
 ---
 
-## 5. Rozwiązywanie problemów (Troubleshooting)
+## 6. Rozwiązywanie problemów (Troubleshooting)
+
+* **Telefon po wpięciu wisi jako `OFFLINE / CHARGING` mimo włączonego Debugowania USB:**
+  * W Samsungach z One UI 6/7 wyłącz *Ustawienia → Bezpieczeństwo i prywatność → Automatyczna blokada (Auto Blocker)*. W Windowsie sprawdź *Menedżer urządzeń (Device Manager)* — jeśli przy `ADB Interface` świeci żółty wykrzyknik, doinstaluj sterownik w *Windows Update → Opcje zaawansowane → Aktualizacje opcjonalne*.
 
 * **Kliknięcie `Start-SpecInfo-PhoneWipe.bat` otwiera Microsoft Store zamiast Pythona:**
   * Zainstaluj Pythona z `python.org` z zaznaczonym `Add python.exe to PATH`, a w Windows *Ustawienia → Aplikacje → Aliasy wykonywania aplikacji* wyłącz fałszywe aliasy `python.exe` / `python3.exe` kierujące do Sklepu Microsoft.

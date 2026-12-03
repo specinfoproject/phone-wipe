@@ -172,11 +172,17 @@ function renderDevices(devices) {
 
     const statusLabel = isWiping
       ? `WIPING — ${d.progress}%`
-      : (isLocked ? "FIND MY / MDM LOCKED" : escapeHtml(d.status));
+      : (d.status === "UNAUTHORIZED"
+          ? "TAP ALLOW ON PHONE"
+          : (isLocked ? "GOOGLE FRP / FIND MY LOCKED" : escapeHtml(d.status)));
 
     const batLine = d.battery_cycles && d.battery_cycles !== "N/A"
       ? `${escapeHtml(d.battery_health_pct)} (${escapeHtml(d.battery_cycles)} cycles)`
       : escapeHtml(d.battery_health_pct);
+
+    const storageBadge = d.storage_gb && d.storage_gb !== "N/A"
+      ? `<span class="os-tag">${escapeHtml(d.storage_gb)}</span>`
+      : "";
 
     const usbBadge = d.usb_vid_pid
       ? `<span class="usb-tag">USB ${escapeHtml(d.usb_vid_pid)}</span>`
@@ -195,9 +201,16 @@ function renderDevices(devices) {
         `).join("")}
       </div>` : "";
 
-    const hintHtml = d.operator_hint ? `
+    const adbMissingForRealAndroid =
+      d.platform === "android" && !d.is_demo && state.data && state.data.tools && !state.data.tools.adb_found;
+
+    const effectiveHint = adbMissingForRealAndroid
+      ? "Local Google ADB / Fastboot is not installed on this machine yet (`ADB=missing`). Click 'Install Official Google ADB (1-Click)' below, then tap 'Allow' on your phone screen."
+      : d.operator_hint;
+
+    const hintHtml = effectiveHint ? `
       <div class="operator-hint">
-        <strong>Bench Guidance:</strong> ${escapeHtml(d.operator_hint)}
+        <strong>Bench Guidance:</strong> ${escapeHtml(effectiveHint)}
       </div>` : "";
 
     const progressHtml = isWiping ? `
@@ -216,7 +229,12 @@ function renderDevices(devices) {
 
     let actionsHtml = "";
     if (isLocked) {
-      actionsHtml = `<div class="locked-banner">Owner Unlock Required (No Bypass)</div>`;
+      actionsHtml = `
+        <button class="btn btn-ghost" onclick="openStickerModal('${escapeHtml(d.id)}')">Preview 50×25mm</button>
+        <div class="locked-banner">Owner Unlock Required (No Bypass)</div>
+      `;
+    } else if (adbMissingForRealAndroid) {
+      actionsHtml = `<button class="btn btn-primary-teal" style="width:100%;" onclick="installAdbFromCard(this)">⬇️ Install Official Google ADB (1-Click)</button>`;
     } else if (isGuidance) {
       actionsHtml = `<div class="locked-banner">Follow Bench Guidance Above to Enter Wipe Mode</div>`;
     } else if (isWiping) {
@@ -250,6 +268,7 @@ function renderDevices(devices) {
             <div class="port-label">${escapeHtml(d.port_label)}</div>
             <div class="device-title-row">
               <h3 class="device-name">${escapeHtml(d.make_model)}</h3>
+              ${storageBadge}
               <span class="os-tag">${escapeHtml(d.os_version)}</span>
               ${usbBadge}
             </div>
@@ -456,6 +475,23 @@ window.rebootAndroid = async function (deviceId, mode) {
     await refreshState();
   } catch (err) {
     alert(err.message);
+  }
+};
+
+window.installAdbFromCard = async function (btnEl) {
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = "Downloading Google ADB from dl.google.com...";
+  }
+  try {
+    await api("/api/update/adb", { method: "POST", body: "{}" });
+    await refreshState();
+  } catch (err) {
+    alert(err.message);
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.textContent = "⬇️ Install Official Google ADB (1-Click)";
+    }
   }
 };
 

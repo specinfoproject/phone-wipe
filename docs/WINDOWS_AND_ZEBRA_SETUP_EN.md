@@ -36,7 +36,28 @@ For physical phones install `android-tools` (`adb`, `fastboot`) and `libimobiled
 
 ---
 
-## 2. Zebra 50×25 mm (5×2.5 cm) Thermal Sticker Setup
+## 2. On-Device Preparation Checklist (When Card Shows `OFFLINE / CHARGING`)
+
+By default, smartphones connect in charge-only mode for security. When testing real hardware, toggle **`Demo Lab: ON` → `OFF`** in the top bar first, then configure the phone:
+
+### 🤖 Android Phones & Tablets (Samsung, Pixel, Xiaomi, Motorola, OnePlus)
+1. **USB Connection Mode:** Swipe down the notification shade → tap the *USB Charging* notification → select **File transfer / Android Auto (MTP)** instead of *Charging only*.
+2. **Enable USB Debugging:**
+   * Open **Settings → About phone** *(on Samsung: **About phone → Software information**)*.
+   * Tap **Build number** rapidly **7 times** to unlock *Developer options*.
+   * Go to **Settings → Developer options** *(or Settings → System → Developer options)* and turn on **USB debugging**.
+   * **Samsung One UI 6 / 7 Note (`Auto Blocker`):** If *USB debugging* is greyed out, open **Settings → Security and privacy → Auto Blocker** and turn it **OFF** (Samsung blocks USB ADB commands while Auto Blocker is active).
+   * **Xiaomi / Redmi / POCO Note:** Inside *Developer options*, also enable **USB debugging (Security settings)**.
+3. **Accept RSA Prompt:** Tap **`[✓] Always allow from this computer`** → **Allow** on the phone screen. Within 1–2 seconds the card switches from `OFFLINE / CHARGING` to **`READY`** with full IMEI, storage, and battery health telemetry.
+4. **Remove Accounts Before Wipe:** Open **Settings → Accounts** and sign out of **Google** (and Samsung/Xiaomi accounts). If a Google account remains signed in, SpecInfo PhoneWipe intentionally blocks wiping (`HTTP 403` FRP protection) so the device won't be FRP-locked after reset.
+
+### 🍎 iPhone & iPad (iOS / iPadOS)
+1. Unlock the screen after plugging in USB-C, tap **Trust** on the *Trust This Computer?* prompt, and enter the screen passcode.
+2. Before wiping, sign out of **Apple ID / Find My** in Settings so Activation Lock is clear after clean IPSW restore.
+
+---
+
+## 3. Zebra 50×25 mm (5×2.5 cm) Thermal Sticker & Batch CSV Setup
 
 Open **`🖨️ Zebra 50×25mm`** in the top bar:
 
@@ -44,7 +65,7 @@ Open **`🖨️ Zebra 50×25mm`** in the top bar:
    * **`Windows Installed Printer (RAW ZPL Spooler)`** — transmits raw ZPL (`^XA ... ^XZ`) directly through `winspool.drv` (`RAW` datatype) via `ctypes`. Zero third-party Python packages needed.
    * **`Network Zebra Printer (TCP Socket Port 9100)`** — direct TCP socket to your Zebra printer IP.
    * **`Linux USB (/dev/usb/lp0) or CUPS Raw Queue`** — writes raw ZPL directly to `/dev/usb/lp*` or `lp -d <queue> -o raw`.
-   * **`Browser 50×25mm Preview / Universal System Print`** — renders a 1:1 scannable **Code 128 SVG** sticker printable on any thermal/label printer via `@page { size: 50mm 25mm; }`.
+   * **`Browser 50×25mm Preview / Universal System Print`** — renders a 1:1 proportional vector **Code 128 + ISO/IEC 18004 QR Code SVG** sticker printable on any thermal/label printer via `@page { size: 50mm 25mm; }`.
 2. **Select DPI:**
    * `203 DPI` (`8 dots/mm`) → `^PW400`, `^LL200`
    * `300 DPI` (`12 dots/mm`) → `^PW600`, `^LL300`
@@ -55,7 +76,7 @@ Open **`🖨️ Zebra 50×25mm`** in the top bar:
 
 ---
 
-## 3. Powered-Off, PIN-Locked & Hardware Boot Modes (`VID:PID`)
+## 4. Powered-Off, PIN-Locked & Hardware Boot Modes (`VID:PID`)
 
 A completely powered-off phone plugged into USB-C only enters **offline battery charging**. SpecInfo PhoneWipe inspects raw USB `VID:PID` descriptors (`core/usb_detector.py`) and guides the bench technician into authorised, PIN-free wipe modes:
 
@@ -70,8 +91,9 @@ A completely powered-off phone plugged into USB-C only enters **offline battery 
 
 ---
 
-## 4. Audit Logs, SHA-256 Verification & White-Hat Compliance
+## 5. Audit Logs, Batch / Lot CSV Filtering & White-Hat Compliance
 
+* Stamp incoming deliveries using the inline **`📦 Batch`** box (e.g. `PALLET-04`).
 * Every completed wipe writes a canonical record into local SQLite (`data/audit.db`) sealed with a **SHA-256 digest** over all hardware, lock, grade, and timestamp fields.
-* Export individual printable **A4 Audit Reports** (`Audit PDF`) or full batch **CSV** (`Export Batch CSV`) for ERP, Back Market, or eBay Refurbished workflows.
+* Export individual printable **A4 Audit Reports** (`Audit PDF` with verification QR) or filtered **Batch CSV** (`📊 Export Batch CSV`: *Today Only*, *Selected Batch*, *Current Session*, *Custom Date Range*, or *Unlimited History*, with checkboxes to exclude `Demo Lab` records).
 * **No Bypasses:** Devices with active **Google Account (FRP)**, **Apple Find My**, or **MDM Supervision / Device Owner** are strictly blocked (`HTTP 403` — `Owner Unlock Required (No Bypass)`).

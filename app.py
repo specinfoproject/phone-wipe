@@ -59,15 +59,47 @@ def _setup_windowless_logging() -> None:
         sys.stderr = log_fh
 
 
-def _is_already_running(host: str, port: int) -> bool:
-    """Return True if an existing SpecInfo PhoneWipe instance already responds on host:port."""
+def _stop_idle_existing_instance(host: str, port: int) -> bool:
+    """
+    If an existing server is running on host:port:
+    - Keep it untouched (return True = keep existing) ONLY if a wipe is actively in progress.
+    - Otherwise send /api/shutdown so launching a newly updated folder always loads fresh code.
+    """
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
         req = urllib.request.Request(f"http://{host}:{port}/api/state", method="GET")
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        with opener.open(req, timeout=0.6) as resp:
-            return resp.status == 200
+        with opener.open(req, timeout=0.8) as resp:
+            if resp.status != 200:
+                return False
+            st = json.loads(resp.read().decode("utf-8"))
     except Exception:
         return False
+
+    if any(d.get("status") == "WIPING" for d in st.get("devices", [])):
+        return True
+
+    try:
+        shut_req = urllib.request.Request(
+            f"http://{host}:{port}/api/shutdown",
+            data=b"{}",
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with opener.open(shut_req, timeout=1.0):
+            pass
+        for _ in range(12):
+            time.sleep(0.15)
+            try:
+                with opener.open(
+                    urllib.request.Request(f"http://{host}:{port}/api/state", method="GET"),
+                    timeout=0.3,
+                ):
+                    continue
+            except Exception:
+                return False
+    except Exception:
+        return True
+    return False
 
 
 def open_ui_window(url: str, app_window: bool = False) -> None:
@@ -630,7 +662,7 @@ def run_server(
     _setup_windowless_logging()
     url = f"http://{host}:{port}"
 
-    if _is_already_running(host, port):
+    if _stop_idle_existing_instance(host, port):
         if open_browser:
             open_ui_window(url, app_window=app_window)
         return

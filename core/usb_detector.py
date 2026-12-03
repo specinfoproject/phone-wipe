@@ -25,8 +25,33 @@ MOBILE_VENDORS: Dict[str, str] = {
 }
 
 _WIN_PNP_RE = re.compile(
-    r"USB\\VID_([0-9A-Fa-f]{4})&PID_([0-9A-Fa-f]{4})(?:&MI_[0-9A-Fa-f]{2})?\\([^\\\s]+)"
+    r"USB\\VID_([0-9A-Fa-f]{4})&PID_([0-9A-Fa-f]{4})(&MI_[0-9A-Fa-f]{2})?\\([^\\\s]+)",
+    re.IGNORECASE,
 )
+
+_GENERIC_USB_NAMES = {
+    "usb composite device",
+    "urządzenie kompozytowe usb",
+    "remote ndis based internet sharing device",
+    "samsung_android",
+}
+
+
+def _is_subinterface_noise_name(name: str) -> bool:
+    low = (name or "").strip().lower()
+    if low in _GENERIC_USB_NAMES:
+        return True
+    return any(
+        tok in low
+        for tok in (
+            "remote ndis",
+            "internet sharing",
+            "usb serial",
+            "(com",
+            "modem",
+            "adb interface",
+        )
+    )
 
 
 def classify_usb_device(
@@ -36,6 +61,7 @@ def classify_usb_device(
     product_name: str = "",
     manufacturer_name: str = "",
     port_index: int = 1,
+    driver_missing: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """Classify a raw USB VID:PID into an actionable mobile bench card."""
     v = vid.strip().lower()
@@ -46,7 +72,8 @@ def classify_usb_device(
     brand = MOBILE_VENDORS[v]
     vid_pid = f"{v}:{p}"
     clean_serial = (serial or "").strip() or f"USB-{v.upper()}{p.upper()}-{port_index:02d}"
-    prod = (product_name or "").strip()
+    raw_prod = (product_name or "").strip()
+    prod = "" if _is_subinterface_noise_name(raw_prod) else raw_prod
 
     # Apple Inc. (05ac)
     if v == "05ac":
@@ -162,11 +189,42 @@ def classify_usb_device(
                 "sha256_hash": "",
                 "is_demo": False,
             }
+        if p == "6863":
+            return {
+                "id": f"usb-{v}-{p}-{clean_serial}",
+                "port_label": f"USB {port_index:02d} • RNDIS/TETHER",
+                "platform": "android",
+                "make_model": prod or "Samsung Galaxy (USB Tethering / RNDIS Mode)",
+                "storage_gb": "N/A",
+                "os_version": "Android RNDIS",
+                "serial_number": clean_serial,
+                "imei": "N/A",
+                "battery_health_pct": "N/A",
+                "battery_cycles": "N/A",
+                "encryption_state": "Unknown (RNDIS Mode)",
+                "lock_status": "GUIDANCE",
+                "lock_detail": "Switch USB from Tethering to File Transfer",
+                "grade": "A",
+                "status": "GUIDANCE_NEEDED",
+                "progress": 0,
+                "wipe_method": "Switch to File Transfer + ADB",
+                "usb_vid_pid": vid_pid,
+                "usb_mode": "samsung_rndis",
+                "operator_hint": "Phone is set to 'USB Tethering' (04e8:6863), which turns off ADB! Pull down the USB notification on the phone and select 'Transferring files / Android Auto' (04e8:6860).",
+                "audit_id": None,
+                "sha256_hash": "",
+                "is_demo": False,
+            }
+        drv_hint = (
+            "Windows Device Manager shows missing ADB USB Driver (Code 28)! Install official 'Samsung Android USB Driver' (or Windows Update -> Optional Driver Updates), then reconnect."
+            if driver_missing
+            else "If ON: set USB to File Transfer, turn OFF Auto Blocker (One UI 6/7 Security & Privacy), enable USB Debugging & tap Allow (on Windows also ensure Samsung USB Driver is installed). If OFF/PIN-locked: hold Vol+ + Power (with USB-C plugged in) -> Wipe data/factory reset."
+        )
         return {
             "id": f"usb-{v}-{p}-{clean_serial}",
             "port_label": f"USB {port_index:02d} • OFFLINE/MTP",
             "platform": "android",
-            "make_model": prod or "Samsung Galaxy (Offline Charging / Screen Locked / ADB Off)",
+            "make_model": prod or "Samsung Galaxy (MTP / Offline / ADB Not Active)",
             "storage_gb": "N/A",
             "os_version": "Android USB",
             "serial_number": clean_serial,
@@ -175,14 +233,14 @@ def classify_usb_device(
             "battery_cycles": "N/A",
             "encryption_state": "Unknown (ADB Off)",
             "lock_status": "GUIDANCE",
-            "lock_detail": "Offline Charging / ADB Disabled",
+            "lock_detail": "Windows ADB Driver Missing (Code 28)" if driver_missing else "Awaiting ADB / USB Driver",
             "grade": "A",
-            "status": "OFFLINE / CHARGING",
+            "status": "GUIDANCE_NEEDED" if driver_missing else "OFFLINE / CHARGING",
             "progress": 0,
             "wipe_method": "Recovery / Authorised ADB",
             "usb_vid_pid": vid_pid,
             "usb_mode": "samsung_offline",
-            "operator_hint": "If phone is OFF: turn ON or hold Vol+ + Power (with USB-C cable plugged in) for Recovery Wipe. If ON: enable USB Debugging.",
+            "operator_hint": drv_hint,
             "audit_id": None,
             "sha256_hash": "",
             "is_demo": False,
@@ -270,6 +328,7 @@ def classify_usb_device(
 
     # Other major Android vendors (Xiaomi, OnePlus/OPPO/Realme, Motorola, Sony, Huawei, Nothing)
     label_model = prod or f"{brand} Android (Offline Charging / Locked / ADB Off)"
+    extra_xiaomi = " (on Xiaomi also enable 'USB debugging - Security settings')" if v == "2717" else ""
     return {
         "id": f"usb-{v}-{p}-{clean_serial}",
         "port_label": f"USB {port_index:02d} • OFFLINE/USB",
@@ -290,7 +349,7 @@ def classify_usb_device(
         "wipe_method": "Fastboot / Recovery",
         "usb_vid_pid": vid_pid,
         "usb_mode": "android_offline",
-        "operator_hint": "Phone is powered-off charging, screen-locked, or USB Debugging is OFF. Hold Vol- + Power while plugging USB-C for Fastboot/Recovery mode.",
+        "operator_hint": f"Set USB to File Transfer & enable Developer Options -> USB Debugging{extra_xiaomi}, OR hold Vol- + Power while plugging USB-C for Fastboot/Recovery mode.",
         "audit_id": None,
         "sha256_hash": "",
         "is_demo": False,
@@ -304,12 +363,12 @@ def _read_sysfs_attr(dev_dir: Path, name: str) -> str:
         return ""
 
 
-def _scan_linux_sysfs() -> List[Tuple[str, str, str, str, str]]:
+def _scan_linux_sysfs() -> List[Tuple[str, str, str, str, str, bool]]:
     """Read raw USB devices from /sys/bus/usb/devices without external tools."""
     root = Path("/sys/bus/usb/devices")
     if not root.is_dir():
         return []
-    found: List[Tuple[str, str, str, str, str]] = []
+    found: List[Tuple[str, str, str, str, str, bool]] = []
     seen_keys: Set[Tuple[str, str, str]] = set()
     try:
         entries = sorted(root.iterdir(), key=lambda p: p.name)
@@ -334,41 +393,83 @@ def _scan_linux_sysfs() -> List[Tuple[str, str, str, str, str]]:
         if key in seen_keys:
             continue
         seen_keys.add(key)
-        found.append((vid, pid, serial or dev_dir.name, product, manufacturer))
+        found.append((vid, pid, serial or dev_dir.name, product, manufacturer, False))
     return found
 
 
-def parse_windows_pnp_entries(items: Iterable[Dict[str, Any]]) -> List[Tuple[str, str, str, str, str]]:
+def parse_windows_pnp_entries(
+    items: Iterable[Dict[str, Any]]
+) -> List[Tuple[str, str, str, str, str, bool]]:
     """
     Parse Win32_PnPEntity records and deduplicate composite USB interfaces (MI_00, MI_01, ...)
-    belonging to the same physical smartphone.
+    belonging to the same physical smartphone — even when Windows assigns bus IDs (6&...) to MI_xx.
+    Also detects missing Windows ADB drivers (ConfigManagerErrorCode 28 / 1 / 18).
     """
-    found: List[Tuple[str, str, str, str, str]] = []
-    seen_physical: Set[Tuple[str, str, str]] = set()
+    roots: List[Tuple[str, str, str, str]] = []
+    children: List[Tuple[str, str, str, str]] = []
+    driver_missing_vp: Set[Tuple[str, str]] = set()
+    best_child_name: Dict[Tuple[str, str], str] = {}
+
     for item in items:
         pnp_id = str(item.get("PNPDeviceID") or "")
-        name = str(item.get("Name") or "")
+        name = str(item.get("Name") or "").strip()
+        pnp_class = str(item.get("PNPClass") or "").strip().lower()
+        err_code = int(item.get("ConfigManagerErrorCode") or 0)
         m = _WIN_PNP_RE.search(pnp_id)
         if not m:
             continue
-        vid, pid, inst = m.group(1).lower(), m.group(2).lower(), m.group(3)
-        # Composite Windows USB instances look like 6&1234567&0&0000 or SERIAL
+        vid, pid, mi_part, inst = (
+            m.group(1).lower(),
+            m.group(2).lower(),
+            m.group(3),
+            m.group(4),
+        )
+        if err_code in (1, 18, 28):
+            driver_missing_vp.add((vid, pid))
+        # Network/Modem/Ports sub-functions (Remote NDIS #2, COM3, Modems) are never standalone phones
+        if mi_part or pnp_class in ("net", "modem", "ports") or "remote ndis" in name.lower():
+            children.append((vid, pid, inst, name))
+            if name and not _is_subinterface_noise_name(name):
+                best_child_name.setdefault((vid, pid), name)
+        else:
+            roots.append((vid, pid, inst, name))
+
+    found: List[Tuple[str, str, str, str, str, bool]] = []
+    seen_vp_roots: Set[Tuple[str, str]] = set()
+    seen_keys: Set[Tuple[str, str, str]] = set()
+
+    for vid, pid, inst, name in roots:
         base_inst = inst.split("&")[0] if "&" in inst else inst
         key = (vid, pid, base_inst.lower())
-        if key in seen_physical:
+        if key in seen_keys:
             continue
-        seen_physical.add(key)
+        seen_keys.add(key)
+        seen_vp_roots.add((vid, pid))
         serial = inst if "&" not in inst else ""
-        found.append((vid, pid, serial, name, ""))
+        chosen_name = best_child_name.get((vid, pid), "") if _is_subinterface_noise_name(name) else name
+        found.append((vid, pid, serial, chosen_name, "", (vid, pid) in driver_missing_vp))
+
+    # Fallback ONLY if a driver exposed MI_xx nodes with a real serial and no parent root node
+    for vid, pid, inst, name in children:
+        if (vid, pid) in seen_vp_roots or "remote ndis" in name.lower() or "(com" in name.lower():
+            continue
+        base_inst = inst.split("&")[0] if "&" in inst else inst
+        key = (vid, pid, base_inst.lower())
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        serial = inst if "&" not in inst else ""
+        found.append((vid, pid, serial, name, "", (vid, pid) in driver_missing_vp))
+
     return found
 
 
-def _scan_windows_pnp() -> List[Tuple[str, str, str, str, str]]:
+def _scan_windows_pnp() -> List[Tuple[str, str, str, str, str, bool]]:
     try:
         ps_cmd = (
             "Get-CimInstance Win32_PnPEntity | "
             "Where-Object { $_.PNPDeviceID -like 'USB\\VID_*' } | "
-            "Select-Object Name, PNPDeviceID | ConvertTo-Json -Compress"
+            "Select-Object Name, PNPDeviceID, PNPClass, ConfigManagerErrorCode | ConvertTo-Json -Compress"
         )
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
         proc = subprocess.run(
@@ -389,7 +490,7 @@ def _scan_windows_pnp() -> List[Tuple[str, str, str, str, str]]:
 
 def merge_usb_detections(
     active_devices: List[Dict[str, Any]],
-    raw_entries: List[Tuple[str, str, str, str, str]],
+    raw_entries: List[Any],
 ) -> List[Dict[str, Any]]:
     """
     Convert raw USB tuples to device cards while deduplicating phones already active
@@ -409,7 +510,13 @@ def merge_usb_detections(
 
     merged: List[Dict[str, Any]] = []
     idx = 1
-    for vid, pid, serial, product, manufacturer in raw_entries:
+    for entry in raw_entries:
+        if len(entry) >= 6:
+            vid, pid, serial, product, manufacturer, drv_missing = entry[:6]
+        else:
+            vid, pid, serial, product, manufacturer = entry[:5]
+            drv_missing = False
+
         s_low = (serial or "").strip().lower()
         if s_low and (s_low in active_serials or s_low in active_udids):
             continue
@@ -424,6 +531,7 @@ def merge_usb_detections(
             product_name=product,
             manufacturer_name=manufacturer,
             port_index=idx,
+            driver_missing=bool(drv_missing),
         )
         if card is not None:
             merged.append(card)
